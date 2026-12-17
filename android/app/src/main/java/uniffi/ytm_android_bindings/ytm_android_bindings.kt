@@ -724,6 +724,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -739,13 +743,17 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 // when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
-    fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_is_signed_in(
+    fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_account_info(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_is_signed_in(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_stream(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_auth_cookies(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_sign_out(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_constructor_ytmbridge_new(
 ): Short
@@ -804,6 +812,8 @@ fun uniffi_ytm_android_bindings_fn_free_ytmbridge(`ptr`: Pointer,uniffi_out_err:
 ): Unit
 fun uniffi_ytm_android_bindings_fn_constructor_ytmbridge_new(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_account_info(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_is_signed_in(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -811,6 +821,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_stream(`ptr`: Pointe
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_set_auth_cookies(`ptr`: Pointer,`cookieString`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_sign_out(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun ffi_ytm_android_bindings_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -938,6 +950,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_account_info() != 49581.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_is_signed_in() != 17616.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -947,7 +962,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_search() != 40227.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_auth_cookies() != 47110.toShort()) {
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_auth_cookies() != 65141.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_sign_out() != 65190.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_constructor_ytmbridge_new() != 55268.toShort()) {
@@ -1323,13 +1341,17 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 public interface YtmBridgeInterface {
     
+    fun `accountInfo`(): AccountInfo?
+    
     fun `isSignedIn`(): kotlin.Boolean
     
     fun `resolveStream`(`videoId`: kotlin.String): ResolvedStreamInfo
     
     fun `search`(`query`: kotlin.String): List<TrackItem>
     
-    fun `setAuthCookies`(`cookieString`: kotlin.String)
+    fun `setAuthCookies`(`cookieString`: kotlin.String): AccountInfo
+    
+    fun `signOut`()
     
     companion object
 }
@@ -1423,6 +1445,19 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
         }
     }
 
+    
+    @Throws(YtmException::class)override fun `accountInfo`(): AccountInfo? {
+            return FfiConverterOptionalTypeAccountInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_account_info(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     override fun `isSignedIn`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithPointer {
@@ -1462,12 +1497,24 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     
 
     
-    @Throws(YtmException::class)override fun `setAuthCookies`(`cookieString`: kotlin.String)
-        = 
+    @Throws(YtmException::class)override fun `setAuthCookies`(`cookieString`: kotlin.String): AccountInfo {
+            return FfiConverterTypeAccountInfo.lift(
     callWithPointer {
     uniffiRustCallWithError(YtmException) { _status ->
     UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_set_auth_cookies(
         it, FfiConverterString.lower(`cookieString`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `signOut`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_sign_out(
+        it, _status)
 }
     }
     
@@ -1506,6 +1553,42 @@ public object FfiConverterTypeYtmBridge: FfiConverter<YtmBridge, Pointer> {
         // The Rust code always expects pointers written as 8 bytes,
         // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+
+data class AccountInfo (
+    var `name`: kotlin.String?, 
+    var `avatarUrl`: kotlin.String?, 
+    var `isPremium`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccountInfo: FfiConverterRustBuffer<AccountInfo> {
+    override fun read(buf: ByteBuffer): AccountInfo {
+        return AccountInfo(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AccountInfo) = (
+            FfiConverterOptionalString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`avatarUrl`) +
+            FfiConverterBoolean.allocationSize(value.`isPremium`)
+    )
+
+    override fun write(value: AccountInfo, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`avatarUrl`, buf)
+            FfiConverterBoolean.write(value.`isPremium`, buf)
     }
 }
 
@@ -1772,6 +1855,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeAccountInfo: FfiConverterRustBuffer<AccountInfo?> {
+    override fun read(buf: ByteBuffer): AccountInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAccountInfo.read(buf)
+    }
+
+    override fun allocationSize(value: AccountInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAccountInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AccountInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAccountInfo.write(value, buf)
         }
     }
 }

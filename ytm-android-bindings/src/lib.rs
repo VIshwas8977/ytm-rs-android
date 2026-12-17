@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 uniffi::setup_scaffolding!();
 
@@ -41,10 +42,27 @@ pub struct ResolvedStreamInfo {
     pub bitrate_bps: Option<u64>,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AccountInfo {
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub is_premium: bool,
+}
+
+impl From<ytm_core::client::AccountInfo> for AccountInfo {
+    fn from(a: ytm_core::client::AccountInfo) -> Self {
+        Self {
+            name: a.name,
+            avatar_url: a.avatar_url,
+            is_premium: a.is_premium,
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct YtmBridge {
     rt: tokio::runtime::Runtime,
-    client: ytm_core::client::YtmClient,
+    client: Arc<ytm_core::client::YtmClient>,
 }
 
 #[uniffi::export]
@@ -63,7 +81,15 @@ impl YtmBridge {
             .map_err(|e| YtmError::Failed {
                 detail: format!("failed to create tokio runtime: {e}"),
             })?;
-        let client = ytm_core::client::YtmClient::new(PathBuf::from(data_dir));
+        let client = Arc::new(ytm_core::client::YtmClient::new(PathBuf::from(data_dir)));
+        let keep_alive = client.clone();
+        rt.spawn(async move {
+            keep_alive.warm_signed_in();
+            loop {
+                keep_alive.maintain_session().await;
+                tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
+            }
+        });
         Ok(Self { rt, client })
     }
 
@@ -98,10 +124,18 @@ impl YtmBridge {
         })
     }
 
-    pub fn set_auth_cookies(&self, cookie_string: String) -> Result<(), YtmError> {
-        self.rt
-            .block_on(self.client.set_auth_cookies(cookie_string))?;
-        Ok(())
+    pub fn set_auth_cookies(&self, cookie_string: String) -> Result<AccountInfo, YtmError> {
+        let info = self.rt.block_on(self.client.set_auth_cookies(cookie_string))?;
+        Ok(info.into())
+    }
+
+    pub fn account_info(&self) -> Result<Option<AccountInfo>, YtmError> {
+        let info = self.rt.block_on(self.client.account_info())?;
+        Ok(info.map(Into::into))
+    }
+
+    pub fn sign_out(&self) {
+        self.rt.block_on(self.client.clear_auth());
     }
 
     pub fn is_signed_in(&self) -> bool {

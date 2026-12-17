@@ -51,6 +51,13 @@ pub struct ResolvedAudioStream {
     pub loudness_db: Option<f32>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub is_premium: bool,
+}
+
 pub struct YtmClient {
     data_dir: PathBuf,
     api: Arc<ytmapi::Api>,
@@ -79,17 +86,60 @@ impl YtmClient {
         self.api.account().is_some()
     }
 
-    pub async fn set_auth_cookies(&self, cookie_string: String) -> anyhow::Result<()> {
-        let session = Session::new(cookie_string, 0, None);
+    pub async fn set_auth_cookies(&self, cookie_string: String) -> anyhow::Result<AccountInfo> {
+        let session = self.api.session_from_cookie(&cookie_string).await?;
         anyhow::ensure!(session.has_auth_cookie(), "cookie string does not contain SAPISID or __Secure-1PAPISID");
         anyhow::ensure!(self.api.sign_in(session), "failed to save signed-in session");
         *self.premium.lock().await = None;
-        Ok(())
+        self.warm_signed_in();
+        self.account_info().await?.ok_or_else(|| anyhow::anyhow!("signed-in session not active"))
     }
 
     pub async fn clear_auth(&self) {
         self.api.sign_out();
         *self.premium.lock().await = None;
+    }
+
+    pub async fn account_info(&self) -> anyhow::Result<Option<AccountInfo>> {
+        let Some(session) = self.api.account() else {
+            return Ok(None);
+        };
+        let is_premium = self.is_premium(&session).await;
+        let (name, avatar_url) = match ytm::account(&self.api).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                log::warn!("failed to fetch account profile: {e:#}");
+                (None, None)
+            }
+        };
+        Ok(Some(AccountInfo {
+            name,
+            avatar_url,
+            is_premium,
+        }))
+    }
+
+    pub fn warm_signed_in(&self) {
+        let api = self.api.clone();
+        let jsc = self.jsc.clone();
+        tokio::spawn(async move {
+            let Some(session) = api.account() else { return };
+            let http = proxy::http();
+            if session.is_premium(&http).await.unwrap_or(false)
+                && let Err(e) = jsc.warm(&http).await
+            {
+                log::warn!("solver warm-up failed: {e:#}");
+            }
+        });
+    }
+
+    pub async fn maintain_session(&self) {
+        if self.api.account().is_some() {
+            self.api.ensure_visitor().await;
+            if let Err(e) = self.api.rotate().await {
+                log::info!("refreshing session cookies failed: {e:#}");
+            }
+        }
     }
 
     pub async fn search(&self, query: &str) -> anyhow::Result<Vec<TrackResult>> {
