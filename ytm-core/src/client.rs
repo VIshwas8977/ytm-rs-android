@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::innertube::Want;
 use crate::lyrics::LyricsSet;
-use crate::model::{Track, pick_thumb};
+use crate::model::{ArtistPage, Card, Collection, Target, Track, pick_thumb};
 use crate::webmusic::Session;
 use crate::{i18n, innertube, jsc, lyrics, proxy, quality, stream, webmusic, ytm, ytmapi};
 
@@ -57,6 +57,118 @@ pub struct AccountInfo {
     pub avatar_url: Option<String>,
     pub is_premium: bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardTargetKind {
+    Song,
+    Album,
+    Playlist,
+    Artist,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CardResult {
+    pub id: String,
+    pub kind: CardTargetKind,
+    pub title: String,
+    pub subtitle: String,
+    pub thumbnail_url: Option<String>,
+    pub is_round: bool,
+    pub song: Option<TrackResult>,
+}
+
+impl CardResult {
+    pub fn from_card(c: &Card) -> Self {
+        let (id, kind, song) = match &c.target {
+            Target::Song(t) => (t.id.clone(), CardTargetKind::Song, Some(TrackResult::from_track(t))),
+            Target::Album(id) => (id.clone(), CardTargetKind::Album, None),
+            Target::Playlist(id) => (id.clone(), CardTargetKind::Playlist, None),
+            Target::Artist(id) => (id.clone(), CardTargetKind::Artist, None),
+        };
+        Self {
+            id,
+            kind,
+            title: c.title.clone(),
+            subtitle: c.subtitle.clone(),
+            thumbnail_url: pick_thumb(&c.thumbs, 240).map(|th| th.url.clone()),
+            is_round: c.round,
+            song,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CollectionTrack {
+    pub track: TrackResult,
+    pub set_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CollectionDetail {
+    pub id: String,
+    pub is_album: bool,
+    pub save_id: Option<String>,
+    pub mix_id: Option<String>,
+    pub title: String,
+    pub subtitle: String,
+    pub artists: String,
+    pub description: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub count: Option<u64>,
+    pub owned: bool,
+    pub tracks: Vec<CollectionTrack>,
+    pub continuation: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlaylistPage {
+    pub tracks: Vec<CollectionTrack>,
+    pub continuation: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ArtistReleaseGroup {
+    pub title: String,
+    pub cards: Vec<CardResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ArtistDetail {
+    pub id: String,
+    pub name: String,
+    pub banner_url: Option<String>,
+    pub subscribers: Option<u64>,
+    pub monthly_audience: Option<u64>,
+    pub subscribed: bool,
+    pub channel_id: Option<String>,
+    pub mix_id: Option<String>,
+    pub description: Option<String>,
+    pub top_tracks: Vec<TrackResult>,
+    pub top_playlist_id: Option<String>,
+    pub releases: Vec<ArtistReleaseGroup>,
+    pub similar: Vec<CardResult>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackRating {
+    Like,
+    Dislike,
+    Indifferent,
+    Unknown,
+}
+
+impl From<Option<ytm::SongRating>> for TrackRating {
+    fn from(value: Option<ytm::SongRating>) -> Self {
+        match value {
+            Some(ytm::SongRating::Like) => Self::Like,
+            Some(ytm::SongRating::Dislike) => Self::Dislike,
+            Some(ytm::SongRating::Indifferent) => Self::Indifferent,
+            None => Self::Unknown,
+        }
+    }
+}
+
+pub const LIKED_MUSIC_PLAYLIST_ID: &str = "LM";
 
 pub struct YtmClient {
     data_dir: PathBuf,
@@ -246,6 +358,195 @@ impl YtmClient {
         let api = self.api.clone();
         let vid = video_id.to_owned();
         self.lyrics.fetch(&query, async move { ytm::lyrics(&api, &vid).await }).await
+    }
+
+    fn require_signed_in(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.is_signed_in(), "Sign in required");
+        Ok(())
+    }
+
+    pub async fn saved_playlists(&self) -> anyhow::Result<Vec<CardResult>> {
+        self.require_signed_in()?;
+        let cards = ytm::saved_playlists(&self.api).await?;
+        Ok(cards.iter().map(CardResult::from_card).collect())
+    }
+
+    pub async fn saved_albums(&self) -> anyhow::Result<Vec<CardResult>> {
+        self.require_signed_in()?;
+        let cards = ytm::saved_albums(&self.api).await?;
+        Ok(cards.iter().map(CardResult::from_card).collect())
+    }
+
+    pub async fn subscribed_artists(&self) -> anyhow::Result<Vec<CardResult>> {
+        self.require_signed_in()?;
+        let cards = ytm::subscribed_artists(&self.api).await?;
+        Ok(cards.iter().map(CardResult::from_card).collect())
+    }
+
+    pub async fn liked_songs(&self, limit: Option<usize>) -> anyhow::Result<CollectionDetail> {
+        self.require_signed_in()?;
+        self.playlist(LIKED_MUSIC_PLAYLIST_ID, limit).await
+    }
+
+    pub async fn playlist(&self, id: &str, limit: Option<usize>) -> anyhow::Result<CollectionDetail> {
+        let auth = self.is_signed_in();
+        let (collection, continuation, _) = ytm::playlist_start(&self.api, id, auth, limit).await?;
+        Ok(collection_detail_from(collection, continuation))
+    }
+
+    pub async fn playlist_more(&self, token: &str) -> anyhow::Result<PlaylistPage> {
+        let auth = self.is_signed_in();
+        let (tracks, set_ids, continuation) = ytm::playlist_more(&self.api, token, auth).await?;
+        Ok(PlaylistPage {
+            tracks: pair_collection_tracks(tracks, set_ids),
+            continuation,
+        })
+    }
+
+    pub async fn album(&self, id: &str) -> anyhow::Result<CollectionDetail> {
+        let collection = ytm::album(&self.api, id).await?;
+        Ok(collection_detail_from(collection, None))
+    }
+
+    pub async fn artist(&self, id: &str) -> anyhow::Result<ArtistDetail> {
+        let auth = self.is_signed_in();
+        let page = ytm::artist(&self.api, id, auth).await?;
+        Ok(artist_detail_from(page))
+    }
+
+    pub async fn create_playlist(&self, title: &str, video_id: Option<&str>) -> anyhow::Result<String> {
+        self.require_signed_in()?;
+        ytm::create_playlist(&self.api, title, video_id).await
+    }
+
+    pub async fn edit_playlist(
+        &self,
+        id: &str,
+        title: &str,
+        description: &str,
+        privacy: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::edit_playlist(&self.api, id, title, description, privacy).await
+    }
+
+    pub async fn delete_playlist(&self, id: &str) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::delete_playlist(&self.api, id).await
+    }
+
+    pub async fn add_videos(
+        &self,
+        playlist_id: &str,
+        video_ids: &[String],
+        skip_duplicates: bool,
+    ) -> anyhow::Result<bool> {
+        self.require_signed_in()?;
+        let dup = if skip_duplicates {
+            ytm::Duplicates::Skip
+        } else {
+            ytm::Duplicates::Add
+        };
+        ytm::add_videos(&self.api, playlist_id, video_ids, dup).await
+    }
+
+    pub async fn remove_video(
+        &self,
+        playlist_id: &str,
+        video_id: &str,
+        set_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        let pair = [(video_id.to_owned(), set_id.unwrap_or_default().to_owned())];
+        ytm::remove_videos(&self.api, playlist_id, &pair).await
+    }
+
+    pub async fn set_like(&self, video_id: &str, like: bool) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::set_like(&self.api, video_id, like).await
+    }
+
+    pub async fn dislike(&self, video_id: &str) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::dislike(&self.api, video_id).await
+    }
+
+    pub async fn song_rating(&self, video_id: &str) -> anyhow::Result<TrackRating> {
+        if !self.is_signed_in() {
+            return Ok(TrackRating::Unknown);
+        }
+        Ok(ytm::song_rating(&self.api, video_id).await?.into())
+    }
+
+    pub async fn save_collection(&self, playlist_id: &str, save: bool) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::save_collection(&self.api, playlist_id, save).await
+    }
+
+    pub async fn set_subscribed(&self, channel_id: &str, subscribed: bool) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::set_subscribed(&self.api, channel_id, subscribed).await
+    }
+}
+
+fn pair_collection_tracks(tracks: Vec<Track>, set_ids: Vec<Option<String>>) -> Vec<CollectionTrack> {
+    tracks
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| CollectionTrack {
+            track: TrackResult::from_track(&t),
+            set_id: set_ids.get(i).and_then(|s| s.clone()),
+        })
+        .collect()
+}
+
+fn collection_detail_from(c: Collection, continuation: Option<String>) -> CollectionDetail {
+    let artists = c
+        .artists
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let thumbnail_url = pick_thumb(&c.thumbs, 360).map(|th| th.url.clone());
+    CollectionDetail {
+        id: c.id,
+        is_album: c.is_album,
+        save_id: c.save_id,
+        mix_id: c.mix,
+        title: c.title,
+        subtitle: c.subtitle,
+        artists,
+        description: c.description,
+        thumbnail_url,
+        count: c.count,
+        owned: c.owned,
+        tracks: pair_collection_tracks(c.tracks, c.set_ids),
+        continuation,
+    }
+}
+
+fn artist_detail_from(p: ArtistPage) -> ArtistDetail {
+    ArtistDetail {
+        id: p.id,
+        name: p.name,
+        banner_url: pick_thumb(&p.banner, 540).map(|th| th.url.clone()),
+        subscribers: p.subscribers,
+        monthly_audience: p.monthly_audience,
+        subscribed: p.subscribed,
+        channel_id: p.channel_id,
+        mix_id: p.mix,
+        description: p.description,
+        top_tracks: p.top.iter().map(TrackResult::from_track).collect(),
+        top_playlist_id: p.top_playlist,
+        releases: p
+            .releases
+            .into_iter()
+            .map(|r| ArtistReleaseGroup {
+                title: r.title,
+                cards: r.cards.iter().map(CardResult::from_card).collect(),
+            })
+            .collect(),
+        similar: p.similar.iter().map(CardResult::from_card).collect(),
     }
 }
 

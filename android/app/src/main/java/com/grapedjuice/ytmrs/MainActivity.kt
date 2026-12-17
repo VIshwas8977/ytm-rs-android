@@ -14,6 +14,7 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
@@ -30,7 +31,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -74,8 +78,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.ytm_android_bindings.AccountInfo
+import uniffi.ytm_android_bindings.CardItem
+import uniffi.ytm_android_bindings.CardKind
+import uniffi.ytm_android_bindings.CollectionDetailInfo
+import uniffi.ytm_android_bindings.CollectionTrackItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.TrackItem
+import uniffi.ytm_android_bindings.TrackRatingValue
 import uniffi.ytm_android_bindings.YtmBridge
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,6 +111,23 @@ data class PlayerUiState(
     val showLoginWebView: Boolean = false,
     val showAccountDialog: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
+    val currentTab: AppTab = AppTab.SEARCH,
+    val libraryTab: LibrarySubTab = LibrarySubTab.PLAYLISTS,
+    val playlistsState: LibrarySectionState<List<CardItem>> = LibrarySectionState(),
+    val likedState: LibrarySectionState<CollectionDetailInfo> = LibrarySectionState(),
+    val albumsState: LibrarySectionState<List<CardItem>> = LibrarySectionState(),
+    val artistsState: LibrarySectionState<List<CardItem>> = LibrarySectionState(),
+    val detailStack: List<DetailPage> = emptyList(),
+    val detailLoading: Boolean = false,
+    val detailError: String? = null,
+    val isLoadingMorePlaylist: Boolean = false,
+    val isLoadingMoreLiked: Boolean = false,
+    val currentTrackRating: TrackRatingValue = TrackRatingValue.UNKNOWN,
+    val showCreatePlaylistDialog: Boolean = false,
+    val createPlaylistSeedTrack: TrackItem? = null,
+    val editingPlaylist: CollectionDetailInfo? = null,
+    val deletingPlaylist: CollectionDetailInfo? = null,
+    val addToPlaylistTrack: TrackItem? = null,
 )
 
 class MainViewModel(
@@ -121,9 +147,10 @@ class MainViewModel(
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var connectingDeferred: CompletableDeferred<MediaController>? = null
+    private var activeTrackList: List<TrackItem> = emptyList()
 
     private val skipCallback: (Int) -> Unit = { delta ->
-        skipInSearchResults(delta)
+        skipInActiveList(delta)
     }
 
     private val playerListener = object : Player.Listener {
@@ -310,10 +337,597 @@ class MainViewModel(
                 it.copy(
                     account = null,
                     showAccountDialog = false,
-                    statusNote = "Signed out"
+                    statusNote = "Signed out",
+                    playlistsState = LibrarySectionState(),
+                    likedState = LibrarySectionState(),
+                    albumsState = LibrarySectionState(),
+                    artistsState = LibrarySectionState(),
+                    detailStack = emptyList(),
+                    currentTrackRating = TrackRatingValue.UNKNOWN,
                 )
             }
         }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _state.update { it.copy(currentTab = tab, detailStack = emptyList(), detailError = null) }
+        if (tab == AppTab.LIBRARY && _state.value.account != null) {
+            ensureLibraryTabLoaded(_state.value.libraryTab, force = false)
+        }
+    }
+
+    fun selectLibrarySubTab(tab: LibrarySubTab) {
+        _state.update { it.copy(libraryTab = tab) }
+        if (_state.value.account != null) {
+            ensureLibraryTabLoaded(tab, force = false)
+        }
+    }
+
+    fun refreshCurrentLibraryTab() {
+        if (_state.value.account == null) return
+        ensureLibraryTabLoaded(_state.value.libraryTab, force = true)
+    }
+
+    private fun ensureLibraryTabLoaded(tab: LibrarySubTab, force: Boolean) {
+        when (tab) {
+            LibrarySubTab.PLAYLISTS -> {
+                val cur = _state.value.playlistsState
+                if (!force && (cur.isLoading || cur.loaded)) return
+                _state.update { it.copy(playlistsState = cur.copy(isLoading = true, error = null)) }
+                viewModelScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { bridge.savedPlaylists() } }
+                        .onSuccess { items ->
+                            _state.update {
+                                it.copy(playlistsState = LibrarySectionState(loaded = true, data = items))
+                            }
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    playlistsState = it.playlistsState.copy(
+                                        isLoading = false,
+                                        error = err.message ?: err.javaClass.simpleName
+                                    )
+                                )
+                            }
+                        }
+                }
+            }
+
+            LibrarySubTab.LIKED -> {
+                val cur = _state.value.likedState
+                if (!force && (cur.isLoading || cur.loaded)) return
+                _state.update { it.copy(likedState = cur.copy(isLoading = true, error = null)) }
+                viewModelScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { bridge.likedSongs(null) } }
+                        .onSuccess { detail ->
+                            _state.update {
+                                it.copy(likedState = LibrarySectionState(loaded = true, data = detail))
+                            }
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    likedState = it.likedState.copy(
+                                        isLoading = false,
+                                        error = err.message ?: err.javaClass.simpleName
+                                    )
+                                )
+                            }
+                        }
+                }
+            }
+
+            LibrarySubTab.ALBUMS -> {
+                val cur = _state.value.albumsState
+                if (!force && (cur.isLoading || cur.loaded)) return
+                _state.update { it.copy(albumsState = cur.copy(isLoading = true, error = null)) }
+                viewModelScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { bridge.savedAlbums() } }
+                        .onSuccess { items ->
+                            _state.update {
+                                it.copy(albumsState = LibrarySectionState(loaded = true, data = items))
+                            }
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    albumsState = it.albumsState.copy(
+                                        isLoading = false,
+                                        error = err.message ?: err.javaClass.simpleName
+                                    )
+                                )
+                            }
+                        }
+                }
+            }
+
+            LibrarySubTab.ARTISTS -> {
+                val cur = _state.value.artistsState
+                if (!force && (cur.isLoading || cur.loaded)) return
+                _state.update { it.copy(artistsState = cur.copy(isLoading = true, error = null)) }
+                viewModelScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { bridge.subscribedArtists() } }
+                        .onSuccess { items ->
+                            _state.update {
+                                it.copy(artistsState = LibrarySectionState(loaded = true, data = items))
+                            }
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    artistsState = it.artistsState.copy(
+                                        isLoading = false,
+                                        error = err.message ?: err.javaClass.simpleName
+                                    )
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    fun loadMoreLiked() {
+        val current = _state.value.likedState.data ?: return
+        val token = current.continuation ?: return
+        if (_state.value.isLoadingMoreLiked) return
+        _state.update { it.copy(isLoadingMoreLiked = true) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.playlistMore(token) } }
+                .onSuccess { page ->
+                    _state.update { state ->
+                        val existing = state.likedState.data ?: return@update state.copy(isLoadingMoreLiked = false)
+                        val updated = existing.copy(
+                            tracks = existing.tracks + page.tracks,
+                            continuation = page.continuation,
+                        )
+                        state.copy(
+                            isLoadingMoreLiked = false,
+                            likedState = state.likedState.copy(data = updated),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isLoadingMoreLiked = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openCard(card: CardItem) {
+        when (card.kind) {
+            CardKind.PLAYLIST -> openPlaylist(card.id)
+            CardKind.ALBUM -> openAlbum(card.id)
+            CardKind.ARTIST -> openArtist(card.id)
+            CardKind.SONG -> {
+                val track = card.song ?: TrackItem(
+                    id = card.id,
+                    title = card.title,
+                    artists = card.subtitle,
+                    album = null,
+                    durationSecs = null,
+                    thumbnailUrl = card.thumbnailUrl,
+                    isExplicit = false,
+                    isVideo = false,
+                )
+                playTrackList(listOf(track), 0)
+            }
+        }
+    }
+
+    fun openPlaylist(id: String) {
+        _state.update { it.copy(detailLoading = true, detailError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.playlist(id, null) } }
+                .onSuccess { detail ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            detailError = null,
+                            detailStack = it.detailStack + DetailPage.Collection(detail),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openAlbum(id: String) {
+        _state.update { it.copy(detailLoading = true, detailError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.album(id) } }
+                .onSuccess { detail ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            detailError = null,
+                            detailStack = it.detailStack + DetailPage.Collection(detail),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openArtist(id: String) {
+        _state.update { it.copy(detailLoading = true, detailError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.artist(id) } }
+                .onSuccess { detail ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            detailError = null,
+                            detailStack = it.detailStack + DetailPage.Artist(detail),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun popDetail() {
+        _state.update {
+            it.copy(
+                detailStack = if (it.detailStack.isNotEmpty()) it.detailStack.dropLast(1) else emptyList(),
+                detailError = null,
+            )
+        }
+    }
+
+    fun loadMoreCollectionDetail() {
+        val top = _state.value.detailStack.lastOrNull() as? DetailPage.Collection ?: return
+        val token = top.detail.continuation ?: return
+        if (_state.value.isLoadingMorePlaylist) return
+        _state.update { it.copy(isLoadingMorePlaylist = true, detailError = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.playlistMore(token) } }
+                .onSuccess { page ->
+                    _state.update { state ->
+                        val updatedStack = state.detailStack.mapIndexed { i, entry ->
+                            if (i == state.detailStack.lastIndex && entry is DetailPage.Collection) {
+                                DetailPage.Collection(
+                                    entry.detail.copy(
+                                        tracks = entry.detail.tracks + page.tracks,
+                                        continuation = page.continuation,
+                                    )
+                                )
+                            } else entry
+                        }
+                        state.copy(isLoadingMorePlaylist = false, detailStack = updatedStack)
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isLoadingMorePlaylist = false,
+                            detailError = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openCreatePlaylistDialog(seedTrack: TrackItem? = null) {
+        _state.update {
+            it.copy(
+                showCreatePlaylistDialog = true,
+                createPlaylistSeedTrack = seedTrack,
+                addToPlaylistTrack = null,
+            )
+        }
+    }
+
+    fun dismissCreatePlaylistDialog() {
+        _state.update { it.copy(showCreatePlaylistDialog = false, createPlaylistSeedTrack = null) }
+    }
+
+    fun createPlaylist(title: String) {
+        val seed = _state.value.createPlaylistSeedTrack
+        _state.update { it.copy(showCreatePlaylistDialog = false, createPlaylistSeedTrack = null, detailLoading = true) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.createPlaylist(title, seed?.id) } }
+                .onSuccess { newId ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            statusNote = "Created playlist \"$title\"",
+                        )
+                    }
+                    ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = true)
+                    openPlaylist(newId)
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            error = "Create playlist failed: ${err.message ?: err.javaClass.simpleName}",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openEditPlaylist(detail: CollectionDetailInfo) {
+        _state.update { it.copy(editingPlaylist = detail) }
+    }
+
+    fun dismissEditPlaylist() {
+        _state.update { it.copy(editingPlaylist = null) }
+    }
+
+    fun savePlaylistEdits(detail: CollectionDetailInfo, newTitle: String, newDesc: String) {
+        _state.update { it.copy(editingPlaylist = null, detailLoading = true) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.editPlaylist(detail.id, newTitle, newDesc, null)
+                }
+            }.onSuccess {
+                _state.update { state ->
+                    val updatedStack = state.detailStack.map { page ->
+                        if (page is DetailPage.Collection && page.detail.id == detail.id) {
+                            DetailPage.Collection(page.detail.copy(title = newTitle, description = newDesc.ifBlank { null }))
+                        } else page
+                    }
+                    state.copy(
+                        detailLoading = false,
+                        detailStack = updatedStack,
+                        statusNote = "Updated \"$newTitle\"",
+                    )
+                }
+                ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = true)
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        detailLoading = false,
+                        detailError = "Edit failed: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestDeletePlaylist(detail: CollectionDetailInfo) {
+        _state.update { it.copy(deletingPlaylist = detail) }
+    }
+
+    fun dismissDeletePlaylist() {
+        _state.update { it.copy(deletingPlaylist = null) }
+    }
+
+    fun confirmDeletePlaylist(detail: CollectionDetailInfo) {
+        _state.update { it.copy(deletingPlaylist = null, detailLoading = true) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.deletePlaylist(detail.id) } }
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            detailStack = it.detailStack.filterNot { p -> p is DetailPage.Collection && p.detail.id == detail.id },
+                            statusNote = "Deleted \"${detail.title}\"",
+                        )
+                    }
+                    ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = true)
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            detailLoading = false,
+                            detailError = "Delete failed: ${err.message ?: err.javaClass.simpleName}",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openAddToPlaylist(track: TrackItem) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        _state.update { it.copy(addToPlaylistTrack = track) }
+        ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = false)
+    }
+
+    fun dismissAddToPlaylist() {
+        _state.update { it.copy(addToPlaylistTrack = null) }
+    }
+
+    fun addTrackToPlaylist(playlist: CardItem, track: TrackItem) {
+        _state.update { it.copy(addToPlaylistTrack = null, statusNote = "Adding to ${playlist.title}...") }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.addPlaylistTracks(playlist.id, listOf(track.id), true)
+                }
+            }.onSuccess {
+                _state.update { it.copy(statusNote = "Added to ${playlist.title}") }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(error = "Add to playlist failed: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(detail: CollectionDetailInfo, item: CollectionTrackItem) {
+        _state.update { it.copy(detailLoading = true, detailError = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.removePlaylistTrack(detail.id, item.track.id, item.setId)
+                }
+            }.onSuccess {
+                _state.update { state ->
+                    val updatedStack = state.detailStack.map { page ->
+                        if (page is DetailPage.Collection && page.detail.id == detail.id) {
+                            val filtered = page.detail.tracks.filterNot {
+                                it.track.id == item.track.id && it.setId == item.setId
+                            }
+                            DetailPage.Collection(page.detail.copy(tracks = filtered))
+                        } else page
+                    }
+                    state.copy(
+                        detailLoading = false,
+                        detailStack = updatedStack,
+                        statusNote = "Removed from playlist",
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        detailLoading = false,
+                        detailError = "Remove failed: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleSaveCollection(playlistId: String, save: Boolean) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.saveCollection(playlistId, save) } }
+                .onSuccess {
+                    _state.update {
+                        it.copy(statusNote = if (save) "Saved to library" else "Removed from library")
+                    }
+                    _state.update {
+                        it.copy(
+                            playlistsState = it.playlistsState.copy(loaded = false),
+                            albumsState = it.albumsState.copy(loaded = false),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(detailError = "Save failed: ${err.message ?: err.javaClass.simpleName}")
+                    }
+                }
+        }
+    }
+
+    fun toggleSubscribeArtist(channelId: String, subscribe: Boolean) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.setArtistSubscribed(channelId, subscribe) } }
+                .onSuccess {
+                    _state.update { state ->
+                        val updatedStack = state.detailStack.map { page ->
+                            if (page is DetailPage.Artist && page.detail.channelId == channelId) {
+                                DetailPage.Artist(page.detail.copy(subscribed = subscribe))
+                            } else page
+                        }
+                        state.copy(
+                            detailStack = updatedStack,
+                            artistsState = state.artistsState.copy(loaded = false),
+                            statusNote = if (subscribe) "Subscribed" else "Unsubscribed",
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(error = "Subscription failed: ${err.message ?: err.javaClass.simpleName}")
+                    }
+                }
+        }
+    }
+
+    fun setTrackLike(track: TrackItem, liked: Boolean) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.setTrackLike(track.id, liked) } }
+                .onSuccess {
+                    _state.update { state ->
+                        val rating = if (state.currentTrack?.id == track.id) {
+                            if (liked) TrackRatingValue.LIKE else TrackRatingValue.INDIFFERENT
+                        } else state.currentTrackRating
+                        state.copy(
+                            currentTrackRating = rating,
+                            likedState = state.likedState.copy(loaded = false),
+                            statusNote = if (liked) "Liked ${track.title}" else "Removed like",
+                        )
+                    }
+                    if (_state.value.currentTab == AppTab.LIBRARY && _state.value.libraryTab == LibrarySubTab.LIKED) {
+                        ensureLibraryTabLoaded(LibrarySubTab.LIKED, force = true)
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(error = "Rating failed: ${err.message ?: err.javaClass.simpleName}")
+                    }
+                }
+        }
+    }
+
+    fun toggleCurrentTrackLike() {
+        val track = _state.value.currentTrack ?: return
+        val currentlyLiked = _state.value.currentTrackRating == TrackRatingValue.LIKE
+        setTrackLike(track, !currentlyLiked)
+    }
+
+    private fun refreshCurrentTrackRating(videoId: String) {
+        if (_state.value.account == null) {
+            _state.update { it.copy(currentTrackRating = TrackRatingValue.UNKNOWN) }
+            return
+        }
+        viewModelScope.launch {
+            val rating = withContext(Dispatchers.IO) {
+                runCatching { bridge.trackRating(videoId) }.getOrDefault(TrackRatingValue.UNKNOWN)
+            }
+            if (_state.value.currentTrack?.id == videoId) {
+                _state.update { it.copy(currentTrackRating = rating) }
+            }
+        }
+    }
+
+    fun playTrackList(tracks: List<TrackItem>, index: Int) {
+        if (tracks.isEmpty()) return
+        activeTrackList = tracks
+        val safeIdx = index.coerceIn(0, tracks.lastIndex)
+        playTrack(tracks[safeIdx], keepActiveList = true)
+    }
+
+    fun shuffleTrackList(tracks: List<TrackItem>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        playTrackList(shuffled, 0)
     }
 
     fun search(autoplayFirst: Boolean = false) {
@@ -346,16 +960,26 @@ class MainViewModel(
         }
     }
 
-    fun playTrack(track: TrackItem) {
+    fun playTrack(track: TrackItem, keepActiveList: Boolean = false) {
+        if (!keepActiveList) {
+            val results = _state.value.results
+            if (results.any { it.id == track.id }) {
+                activeTrackList = results
+            } else if (activeTrackList.none { it.id == track.id }) {
+                activeTrackList = listOf(track)
+            }
+        }
         viewModelScope.launch {
             _state.update {
                 it.copy(
                     currentTrack = track,
+                    currentTrackRating = TrackRatingValue.UNKNOWN,
                     isResolvingStream = true,
                     error = null,
                     statusNote = "Resolving stream..."
                 )
             }
+            refreshCurrentTrackRating(track.id)
             try {
                 val resolved: ResolvedStreamInfo = withContext(Dispatchers.IO) {
                     bridge.resolveStream(track.id)
@@ -399,8 +1023,8 @@ class MainViewModel(
         }
     }
 
-    private fun skipInSearchResults(delta: Int) {
-        val list = _state.value.results
+    private fun skipInActiveList(delta: Int) {
+        val list = activeTrackList.ifEmpty { _state.value.results }
         if (list.isEmpty()) {
             controller?.seekTo(0L)
             return
@@ -416,7 +1040,7 @@ class MainViewModel(
         if (nextIndex == null) {
             controller?.seekTo(0L)
         } else {
-            playTrack(list[nextIndex])
+            playTrack(list[nextIndex], keepActiveList = true)
         }
     }
 
@@ -576,10 +1200,57 @@ fun YtmScreen(
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
 
+    BackHandler(enabled = state.detailStack.isNotEmpty()) {
+        viewModel.popDetail()
+    }
+
     if (state.showLoginWebView) {
         GoogleLoginDialog(
             onDismiss = viewModel::dismissLogin,
             onCookiesCaptured = viewModel::completeLogin,
+        )
+    }
+
+    if (state.showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            initialTrack = state.createPlaylistSeedTrack,
+            onDismiss = viewModel::dismissCreatePlaylistDialog,
+            onConfirm = viewModel::createPlaylist,
+        )
+    }
+
+    state.editingPlaylist?.let { detail ->
+        EditPlaylistDialog(
+            detail = detail,
+            onDismiss = viewModel::dismissEditPlaylist,
+            onConfirm = { title, desc -> viewModel.savePlaylistEdits(detail, title, desc) },
+        )
+    }
+
+    state.deletingPlaylist?.let { detail ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDeletePlaylist,
+            title = { Text("Delete playlist?") },
+            text = { Text("Delete \"${detail.title}\" from your YouTube Music library?") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmDeletePlaylist(detail) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissDeletePlaylist) { Text("Cancel") }
+            },
+        )
+    }
+
+    state.addToPlaylistTrack?.let { track ->
+        AddToPlaylistDialog(
+            track = track,
+            playlists = state.playlistsState.data.orEmpty(),
+            isLoading = state.playlistsState.isLoading,
+            onDismiss = viewModel::dismissAddToPlaylist,
+            onSelectPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, track) },
+            onCreateNewPlaylist = { viewModel.openCreatePlaylistDialog(seedTrack = track) },
         )
     }
 
@@ -636,19 +1307,44 @@ fun YtmScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            state.currentTrack?.let { track ->
-                MiniPlayerBar(
-                    track = track,
-                    isPlaying = state.isPlaying,
-                    isLoading = state.isResolvingStream || state.isBuffering,
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    statusNote = state.statusNote,
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onPrevious = viewModel::skipPrevious,
-                    onNext = viewModel::skipNext,
-                    onSeek = viewModel::seekTo,
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                state.currentTrack?.let { track ->
+                    MiniPlayerBar(
+                        track = track,
+                        isPlaying = state.isPlaying,
+                        isLoading = state.isResolvingStream || state.isBuffering,
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        statusNote = state.statusNote,
+                        canRate = state.account != null,
+                        isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
+                        onToggleLike = viewModel::toggleCurrentTrackLike,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onPrevious = viewModel::skipPrevious,
+                        onNext = viewModel::skipNext,
+                        onSeek = viewModel::seekTo,
+                    )
+                }
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                        icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                        label = { Text("Search") },
+                    )
+                    NavigationBarItem(
+                        selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.HOME) },
+                        icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                        label = { Text("Home") },
+                    )
+                    NavigationBarItem(
+                        selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
+                        label = { Text("Library") },
+                    )
+                }
             }
         }
     ) { padding ->
@@ -656,11 +1352,11 @@ fun YtmScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(12.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -677,49 +1373,18 @@ fun YtmScreen(
                     onAccountClick = viewModel::openAccountDialog,
                 )
             }
-            Spacer(Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::updateQuery,
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Search songs on YouTube Music") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        keyboard?.hide()
-                        viewModel.search()
-                    }),
-                )
-                FilledIconButton(
-                    onClick = {
-                        keyboard?.hide()
-                        viewModel.search()
-                    },
-                    modifier = Modifier.size(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = "Search")
-                }
-            }
-
-            if (state.isSearching || state.isSigningIn) {
-                Spacer(Modifier.height(8.dp))
+            if (state.isSigningIn || state.detailLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             if (!state.notificationPermissionGranted) {
-                Spacer(Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -746,11 +1411,12 @@ fun YtmScreen(
             }
 
             state.error?.let { err ->
-                Spacer(Modifier.height(8.dp))
                 Surface(
                     color = Color(0xFF3A1818),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = err,
@@ -761,33 +1427,142 @@ fun YtmScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            when (val topDetail = state.detailStack.lastOrNull()) {
+                is DetailPage.Collection -> CollectionDetailScreen(
+                    detail = topDetail.detail,
+                    currentTrackId = state.currentTrack?.id,
+                    isLoading = state.detailLoading,
+                    isLoadingMore = state.isLoadingMorePlaylist,
+                    error = state.detailError,
+                    onBack = viewModel::popDetail,
+                    onPlayTracks = viewModel::playTrackList,
+                    onShuffleTracks = viewModel::shuffleTrackList,
+                    onLoadMore = viewModel::loadMoreCollectionDetail,
+                    onEditPlaylist = { viewModel.openEditPlaylist(topDetail.detail) },
+                    onDeletePlaylist = { viewModel.requestDeletePlaylist(topDetail.detail) },
+                    onSaveCollection = viewModel::toggleSaveCollection,
+                    onAddToPlaylist = viewModel::openAddToPlaylist,
+                    onRemoveFromPlaylist = { item ->
+                        viewModel.removeTrackFromPlaylist(topDetail.detail, item)
+                    },
+                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                )
 
-            if (state.results.isEmpty() && !state.isSearching) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = state.statusNote ?: "Search for any song to play",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    items(state.results, key = { it.id }) { track ->
-                        val active = state.currentTrack?.id == track.id
-                        TrackRow(
-                            track = track,
-                            active = active,
-                            onClick = { viewModel.playTrack(track) }
-                        )
+                is DetailPage.Artist -> ArtistDetailScreen(
+                    detail = topDetail.detail,
+                    currentTrackId = state.currentTrack?.id,
+                    isLoading = state.detailLoading,
+                    isSignedIn = state.account != null,
+                    onBack = viewModel::popDetail,
+                    onToggleSubscribe = viewModel::toggleSubscribeArtist,
+                    onPlayTracks = viewModel::playTrackList,
+                    onShuffleTracks = viewModel::shuffleTrackList,
+                    onOpenCard = viewModel::openCard,
+                    onAddToPlaylist = viewModel::openAddToPlaylist,
+                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                )
+
+                null -> when (state.currentTab) {
+                    AppTab.SEARCH -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = state.query,
+                                onValueChange = viewModel::updateQuery,
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text("Search songs on YouTube Music") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    keyboard?.hide()
+                                    viewModel.search()
+                                }),
+                            )
+                            FilledIconButton(
+                                onClick = {
+                                    keyboard?.hide()
+                                    viewModel.search()
+                                },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "Search")
+                            }
+                        }
+
+                        if (state.isSearching) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        if (state.results.isEmpty() && !state.isSearching) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = state.statusNote ?: "Search for any song to play",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                contentPadding = PaddingValues(bottom = 16.dp)
+                            ) {
+                                items(state.results, key = { it.id }) { track ->
+                                    val active = state.currentTrack?.id == track.id
+                                    LibraryTrackRow(
+                                        track = track,
+                                        active = active,
+                                        onClick = { viewModel.playTrack(track) },
+                                        menuActions = listOf(
+                                            TrackMenuAction("Like song") { viewModel.setTrackLike(track, true) },
+                                            TrackMenuAction("Add to playlist") { viewModel.openAddToPlaylist(track) },
+                                        ),
+                                    )
+                                }
+                            }
+                        }
                     }
+
+                    AppTab.HOME -> HomePlaceholderScreen(
+                        onGoToSearch = { viewModel.selectTab(AppTab.SEARCH) },
+                        onGoToLibrary = { viewModel.selectTab(AppTab.LIBRARY) },
+                    )
+
+                    AppTab.LIBRARY -> LibraryScreen(
+                        isSignedIn = state.account != null,
+                        selectedSubTab = state.libraryTab,
+                        playlistsState = state.playlistsState,
+                        likedState = state.likedState,
+                        albumsState = state.albumsState,
+                        artistsState = state.artistsState,
+                        currentTrackId = state.currentTrack?.id,
+                        isLoadingMoreLiked = state.isLoadingMoreLiked,
+                        onSelectSubTab = viewModel::selectLibrarySubTab,
+                        onRefreshCurrentTab = viewModel::refreshCurrentLibraryTab,
+                        onSignInClick = viewModel::openLogin,
+                        onCreatePlaylistClick = { viewModel.openCreatePlaylistDialog() },
+                        onOpenCard = viewModel::openCard,
+                        onPlayTracks = viewModel::playTrackList,
+                        onShuffleTracks = viewModel::shuffleTrackList,
+                        onLoadMoreLiked = viewModel::loadMoreLiked,
+                        onAddToPlaylist = viewModel::openAddToPlaylist,
+                        onToggleLike = viewModel::setTrackLike,
+                    )
                 }
             }
         }
@@ -985,79 +1760,6 @@ private fun clearWebViewCookies() {
 }
 
 @Composable
-private fun TrackRow(
-    track: TrackItem,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = track.thumbnailUrl,
-            contentDescription = track.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (track.isExplicit) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "E",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                }
-            }
-            val meta = buildString {
-                append(track.artists)
-                track.album?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                track.durationSecs?.let { append(" · ${formatSecs(it.toLong())}") }
-            }
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (active) {
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Default.GraphicEq,
-                contentDescription = "Playing",
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
 private fun MiniPlayerBar(
     track: TrackItem,
     isPlaying: Boolean,
@@ -1065,6 +1767,9 @@ private fun MiniPlayerBar(
     positionMs: Long,
     durationMs: Long,
     statusNote: String?,
+    canRate: Boolean,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -1077,8 +1782,7 @@ private fun MiniPlayerBar(
     ) {
         Column(
             modifier = Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1109,6 +1813,15 @@ private fun MiniPlayerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (canRate) {
+                    IconButton(onClick = onToggleLike) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isLiked) "Unlike" else "Like",
+                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
                 IconButton(onClick = onPrevious) {
                     Icon(

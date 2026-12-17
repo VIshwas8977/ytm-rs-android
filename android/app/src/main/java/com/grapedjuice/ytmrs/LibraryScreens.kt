@@ -1,0 +1,1060 @@
+package com.grapedjuice.ytmrs
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import uniffi.ytm_android_bindings.ArtistDetailInfo
+import uniffi.ytm_android_bindings.CardItem
+import uniffi.ytm_android_bindings.CardKind
+import uniffi.ytm_android_bindings.CollectionDetailInfo
+import uniffi.ytm_android_bindings.CollectionTrackItem
+import uniffi.ytm_android_bindings.TrackItem
+
+enum class AppTab(val label: String) {
+    SEARCH("Search"),
+    HOME("Home"),
+    LIBRARY("Library"),
+}
+
+enum class LibrarySubTab(val label: String) {
+    PLAYLISTS("Playlists"),
+    LIKED("Liked"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+}
+
+sealed interface DetailPage {
+    data class Collection(val detail: CollectionDetailInfo) : DetailPage
+    data class Artist(val detail: ArtistDetailInfo) : DetailPage
+}
+
+data class LibrarySectionState<T>(
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val loaded: Boolean = false,
+    val data: T? = null,
+)
+
+@Composable
+fun HomePlaceholderScreen(
+    onGoToSearch: () -> Unit,
+    onGoToLibrary: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Home Feed",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Personalized YouTube Music shelves will arrive in the next milestone.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(onClick = onGoToSearch) { Text("Search") }
+                OutlinedButton(onClick = onGoToLibrary) { Text("Library") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(
+    isSignedIn: Boolean,
+    selectedSubTab: LibrarySubTab,
+    playlistsState: LibrarySectionState<List<CardItem>>,
+    likedState: LibrarySectionState<CollectionDetailInfo>,
+    albumsState: LibrarySectionState<List<CardItem>>,
+    artistsState: LibrarySectionState<List<CardItem>>,
+    currentTrackId: String?,
+    isLoadingMoreLiked: Boolean,
+    onSelectSubTab: (LibrarySubTab) -> Unit,
+    onRefreshCurrentTab: () -> Unit,
+    onSignInClick: () -> Unit,
+    onCreatePlaylistClick: () -> Unit,
+    onOpenCard: (CardItem) -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onShuffleTracks: (List<TrackItem>) -> Unit,
+    onLoadMoreLiked: () -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit,
+    onToggleLike: (TrackItem, Boolean) -> Unit,
+) {
+    if (!isSignedIn) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LibraryMusic,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(48.dp),
+                )
+                Text(
+                    text = "Sign in to access your library",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Your playlists, liked songs, saved albums, and subscribed artists require a Google sign-in.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Button(onClick = onSignInClick) {
+                    Text("Sign in")
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        SecondaryTabRow(selectedTabIndex = selectedSubTab.ordinal) {
+            LibrarySubTab.entries.forEach { tab ->
+                Tab(
+                    selected = selectedSubTab == tab,
+                    onClick = { onSelectSubTab(tab) },
+                    text = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
+                FilledTonalButton(
+                    onClick = onCreatePlaylistClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New playlist")
+                }
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
+            IconButton(onClick = onRefreshCurrentTab) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+            }
+        }
+
+        when (selectedSubTab) {
+            LibrarySubTab.PLAYLISTS -> LibraryCardListSection(
+                state = playlistsState,
+                emptyMessage = "No playlists in your library yet.",
+                onRetry = onRefreshCurrentTab,
+                onCardClick = onOpenCard,
+            )
+
+            LibrarySubTab.LIKED -> LikedSongsSection(
+                state = likedState,
+                currentTrackId = currentTrackId,
+                isLoadingMore = isLoadingMoreLiked,
+                onRetry = onRefreshCurrentTab,
+                onPlayTracks = onPlayTracks,
+                onShuffleTracks = onShuffleTracks,
+                onLoadMore = onLoadMoreLiked,
+                onAddToPlaylist = onAddToPlaylist,
+                onUnlikeTrack = { track -> onToggleLike(track, false) },
+            )
+
+            LibrarySubTab.ALBUMS -> LibraryCardListSection(
+                state = albumsState,
+                emptyMessage = "No saved albums yet.",
+                onRetry = onRefreshCurrentTab,
+                onCardClick = onOpenCard,
+            )
+
+            LibrarySubTab.ARTISTS -> LibraryCardListSection(
+                state = artistsState,
+                emptyMessage = "No subscribed artists yet.",
+                onRetry = onRefreshCurrentTab,
+                onCardClick = onOpenCard,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryCardListSection(
+    state: LibrarySectionState<List<CardItem>>,
+    emptyMessage: String,
+    onRetry: () -> Unit,
+    onCardClick: (CardItem) -> Unit,
+) {
+    when {
+        state.isLoading && state.data.isNullOrEmpty() -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+
+        state.error != null && state.data.isNullOrEmpty() -> {
+            ErrorRetryBox(message = state.error, onRetry = onRetry)
+        }
+
+        state.data.isNullOrEmpty() -> {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(emptyMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        else -> {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(state.data, key = { "${it.kind}_${it.id}_${it.title}" }) { card ->
+                    CardListRow(card = card, onClick = { onCardClick(card) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LikedSongsSection(
+    state: LibrarySectionState<CollectionDetailInfo>,
+    currentTrackId: String?,
+    isLoadingMore: Boolean,
+    onRetry: () -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onShuffleTracks: (List<TrackItem>) -> Unit,
+    onLoadMore: () -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit,
+    onUnlikeTrack: (TrackItem) -> Unit,
+) {
+    val detail = state.data
+    when {
+        state.isLoading && detail == null -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+
+        state.error != null && detail == null -> {
+            ErrorRetryBox(message = state.error, onRetry = onRetry)
+        }
+
+        detail == null || detail.tracks.isEmpty() -> {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No liked songs yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        else -> {
+            val allTracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item(key = "liked_actions") {
+                    PlayShuffleRow(
+                        trackCount = allTracks.size,
+                        onPlay = { onPlayTracks(allTracks, 0) },
+                        onShuffle = { onShuffleTracks(allTracks) },
+                    )
+                }
+                itemsIndexed(
+                    detail.tracks,
+                    key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
+                ) { idx, item ->
+                    LibraryTrackRow(
+                        track = item.track,
+                        active = currentTrackId == item.track.id,
+                        onClick = { onPlayTracks(allTracks, idx) },
+                        menuActions = listOf(
+                            TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) },
+                            TrackMenuAction("Remove like") { onUnlikeTrack(item.track) },
+                        ),
+                    )
+                }
+                if (detail.continuation != null) {
+                    item(key = "liked_more") {
+                        LoadMoreFooter(isLoading = isLoadingMore, onLoadMore = onLoadMore)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CollectionDetailScreen(
+    detail: CollectionDetailInfo,
+    currentTrackId: String?,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onShuffleTracks: (List<TrackItem>) -> Unit,
+    onLoadMore: () -> Unit,
+    onEditPlaylist: () -> Unit,
+    onDeletePlaylist: () -> Unit,
+    onSaveCollection: (String, Boolean) -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit,
+    onRemoveFromPlaylist: (CollectionTrackItem) -> Unit,
+    onLikeTrack: (TrackItem) -> Unit,
+) {
+    val tracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+    var isSavedLocally by remember(detail.id) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = detail.title.ifBlank { if (detail.isAlbum) "Album" else "Playlist" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (detail.owned) {
+                IconButton(onClick = onEditPlaylist) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit playlist")
+                }
+                IconButton(onClick = onDeletePlaylist) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete playlist")
+                }
+            } else {
+                val saveTarget = detail.saveId ?: detail.id.takeIf { !detail.isAlbum }
+                if (saveTarget != null) {
+                    IconButton(onClick = {
+                        val next = !isSavedLocally
+                        isSavedLocally = next
+                        onSaveCollection(saveTarget, next)
+                    }) {
+                        Icon(
+                            imageVector = if (isSavedLocally) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isSavedLocally) "Remove from library" else "Save to library",
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        error?.let {
+            Text(
+                text = it,
+                color = Color(0xFFFFB4AB),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(key = "collection_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = detail.thumbnailUrl,
+                        contentDescription = detail.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = detail.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = detail.artists.ifBlank { detail.subtitle }
+                        if (meta.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        detail.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                PlayShuffleRow(
+                    trackCount = tracks.size,
+                    onPlay = { onPlayTracks(tracks, 0) },
+                    onShuffle = { onShuffleTracks(tracks) },
+                )
+            }
+
+            itemsIndexed(
+                detail.tracks,
+                key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
+            ) { idx, item ->
+                val actions = buildList {
+                    add(TrackMenuAction("Like song") { onLikeTrack(item.track) })
+                    add(TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) })
+                    if (detail.owned) {
+                        add(TrackMenuAction("Remove from playlist") { onRemoveFromPlaylist(item) })
+                    }
+                }
+                LibraryTrackRow(
+                    track = item.track,
+                    active = currentTrackId == item.track.id,
+                    onClick = { onPlayTracks(tracks, idx) },
+                    menuActions = actions,
+                )
+            }
+
+            if (detail.continuation != null) {
+                item(key = "collection_more") {
+                    LoadMoreFooter(isLoading = isLoadingMore, onLoadMore = onLoadMore)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistDetailScreen(
+    detail: ArtistDetailInfo,
+    currentTrackId: String?,
+    isLoading: Boolean,
+    isSignedIn: Boolean,
+    onBack: () -> Unit,
+    onToggleSubscribe: (String, Boolean) -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onShuffleTracks: (List<TrackItem>) -> Unit,
+    onOpenCard: (CardItem) -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit,
+    onLikeTrack: (TrackItem) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                text = detail.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            detail.channelId?.takeIf { isSignedIn }?.let { chId ->
+                FilledTonalButton(
+                    onClick = { onToggleSubscribe(chId, !detail.subscribed) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(if (detail.subscribed) "Subscribed" else "Subscribe")
+                }
+            }
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "artist_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = detail.bannerUrl,
+                        contentDescription = detail.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = detail.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val stats = listOfNotNull(
+                            detail.subscribers?.let { "${formatCompactCount(it)} subscribers" },
+                            detail.monthlyAudience?.let { "${formatCompactCount(it)} monthly listeners" },
+                        ).joinToString(" · ")
+                        if (stats.isNotBlank()) {
+                            Text(
+                                text = stats,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (detail.topTracks.isNotEmpty()) {
+                item(key = "artist_top_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Top songs",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { onPlayTracks(detail.topTracks, 0) }) { Text("Play") }
+                            TextButton(onClick = { onShuffleTracks(detail.topTracks) }) { Text("Shuffle") }
+                        }
+                    }
+                }
+                itemsIndexed(detail.topTracks, key = { idx, t -> "top_${idx}_${t.id}" }) { idx, track ->
+                    LibraryTrackRow(
+                        track = track,
+                        active = currentTrackId == track.id,
+                        onClick = { onPlayTracks(detail.topTracks, idx) },
+                        menuActions = listOf(
+                            TrackMenuAction("Like song") { onLikeTrack(track) },
+                            TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
+                        ),
+                    )
+                }
+            }
+
+            detail.releases.forEachIndexed { groupIndex, group ->
+                if (group.cards.isNotEmpty()) {
+                    item(key = "release_group_$groupIndex") {
+                        Text(
+                            text = group.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(group.cards, key = { "${it.kind}_${it.id}_${it.title}" }) { card ->
+                                CompactCardTile(card = card, onClick = { onOpenCard(card) })
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (detail.similar.isNotEmpty()) {
+                item(key = "artist_similar") {
+                    Text(
+                        text = "Fans might also like",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(detail.similar, key = { "sim_${it.id}_${it.title}" }) { card ->
+                            CompactCardTile(card = card, onClick = { onOpenCard(card) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class TrackMenuAction(val label: String, val onClick: () -> Unit)
+
+@Composable
+fun LibraryTrackRow(
+    track: TrackItem,
+    active: Boolean,
+    onClick: () -> Unit,
+    menuActions: List<TrackMenuAction> = emptyList(),
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = track.thumbnailUrl,
+            contentDescription = track.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(50.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.isExplicit) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "E",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            val meta = buildString {
+                append(track.artists)
+                track.album?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                track.durationSecs?.let { append(" · ${formatDurationSecs(it.toLong())}") }
+            }
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (active) {
+            Icon(
+                imageVector = Icons.Default.GraphicEq,
+                contentDescription = "Playing",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
+        if (menuActions.isNotEmpty()) {
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    menuActions.forEach { action ->
+                        DropdownMenuItem(
+                            text = { Text(action.label) },
+                            onClick = {
+                                menuExpanded = false
+                                action.onClick()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardListRow(card: CardItem, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = card.thumbnailUrl,
+            contentDescription = card.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(54.dp)
+                .clip(if (card.isRound) CircleShape else RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    text = card.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(132.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        AsyncImage(
+            model = card.thumbnailUrl,
+            contentDescription = card.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(124.dp)
+                .clip(if (card.isRound || card.kind == CardKind.ARTIST) CircleShape else RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (card.subtitle.isNotBlank()) {
+            Text(
+                text = card.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayShuffleRow(
+    trackCount: Int,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = onPlay,
+            enabled = trackCount > 0,
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Play")
+        }
+        FilledTonalButton(
+            onClick = onShuffle,
+            enabled = trackCount > 0,
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Shuffle")
+        }
+    }
+}
+
+@Composable
+private fun LoadMoreFooter(isLoading: Boolean, onLoadMore: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+        } else {
+            OutlinedButton(onClick = onLoadMore) { Text("Load more") }
+        }
+    }
+}
+
+@Composable
+private fun ErrorRetryBox(message: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = message,
+                color = Color(0xFFFFB4AB),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+            OutlinedButton(onClick = onRetry) { Text("Retry") }
+        }
+    }
+}
+
+@Composable
+fun CreatePlaylistDialog(
+    initialTrack: TrackItem?,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New playlist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (initialTrack != null) {
+                    Text(
+                        text = "First track: ${initialTrack.title}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title.trim()) },
+                enabled = title.trim().isNotEmpty(),
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+fun EditPlaylistDialog(
+    detail: CollectionDetailInfo,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var title by remember(detail.id) { mutableStateOf(detail.title) }
+    var description by remember(detail.id) { mutableStateOf(detail.description.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit playlist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title.trim(), description.trim()) },
+                enabled = title.trim().isNotEmpty(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    track: TrackItem,
+    playlists: List<CardItem>,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (CardItem) -> Unit,
+    onCreateNewPlaylist: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to playlist") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "${track.title} — ${track.artists}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = onCreateNewPlaylist) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create new playlist")
+                }
+                if (isLoading && playlists.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                        items(playlists, key = { it.id }) { pl ->
+                            CardListRow(card = pl, onClick = { onSelectPlaylist(pl) })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+private fun formatDurationSecs(totalSecs: Long): String {
+    val s = totalSecs.coerceAtLeast(0)
+    val m = s / 60
+    val rem = s % 60
+    return "%d:%02d".format(m, rem)
+}
+
+private fun formatCompactCount(n: ULong): String {
+    val v = n.toDouble()
+    return when {
+        v >= 1_000_000.0 -> String.format("%.1fM", v / 1_000_000.0)
+        v >= 1_000.0 -> String.format("%.1fK", v / 1_000.0)
+        else -> n.toString()
+    }
+}

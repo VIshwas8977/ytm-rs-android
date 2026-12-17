@@ -30,6 +30,201 @@ pub struct TrackItem {
     pub is_video: bool,
 }
 
+impl From<ytm_core::client::TrackResult> for TrackItem {
+    fn from(t: ytm_core::client::TrackResult) -> Self {
+        Self {
+            id: t.id,
+            title: t.title,
+            artists: t.artists,
+            album: t.album,
+            duration_secs: t.duration_secs,
+            thumbnail_url: t.thumbnail_url,
+            is_explicit: t.is_explicit,
+            is_video: t.is_video,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CardKind {
+    Song,
+    Album,
+    Playlist,
+    Artist,
+}
+
+impl From<ytm_core::client::CardTargetKind> for CardKind {
+    fn from(k: ytm_core::client::CardTargetKind) -> Self {
+        match k {
+            ytm_core::client::CardTargetKind::Song => Self::Song,
+            ytm_core::client::CardTargetKind::Album => Self::Album,
+            ytm_core::client::CardTargetKind::Playlist => Self::Playlist,
+            ytm_core::client::CardTargetKind::Artist => Self::Artist,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CardItem {
+    pub id: String,
+    pub kind: CardKind,
+    pub title: String,
+    pub subtitle: String,
+    pub thumbnail_url: Option<String>,
+    pub is_round: bool,
+    pub song: Option<TrackItem>,
+}
+
+impl From<ytm_core::client::CardResult> for CardItem {
+    fn from(c: ytm_core::client::CardResult) -> Self {
+        Self {
+            id: c.id,
+            kind: c.kind.into(),
+            title: c.title,
+            subtitle: c.subtitle,
+            thumbnail_url: c.thumbnail_url,
+            is_round: c.is_round,
+            song: c.song.map(Into::into),
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionTrackItem {
+    pub track: TrackItem,
+    pub set_id: Option<String>,
+}
+
+impl From<ytm_core::client::CollectionTrack> for CollectionTrackItem {
+    fn from(t: ytm_core::client::CollectionTrack) -> Self {
+        Self {
+            track: t.track.into(),
+            set_id: t.set_id,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionDetailInfo {
+    pub id: String,
+    pub is_album: bool,
+    pub save_id: Option<String>,
+    pub mix_id: Option<String>,
+    pub title: String,
+    pub subtitle: String,
+    pub artists: String,
+    pub description: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub count: Option<u64>,
+    pub owned: bool,
+    pub tracks: Vec<CollectionTrackItem>,
+    pub continuation: Option<String>,
+}
+
+impl From<ytm_core::client::CollectionDetail> for CollectionDetailInfo {
+    fn from(c: ytm_core::client::CollectionDetail) -> Self {
+        Self {
+            id: c.id,
+            is_album: c.is_album,
+            save_id: c.save_id,
+            mix_id: c.mix_id,
+            title: c.title,
+            subtitle: c.subtitle,
+            artists: c.artists,
+            description: c.description,
+            thumbnail_url: c.thumbnail_url,
+            count: c.count,
+            owned: c.owned,
+            tracks: c.tracks.into_iter().map(Into::into).collect(),
+            continuation: c.continuation,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PlaylistPageInfo {
+    pub tracks: Vec<CollectionTrackItem>,
+    pub continuation: Option<String>,
+}
+
+impl From<ytm_core::client::PlaylistPage> for PlaylistPageInfo {
+    fn from(p: ytm_core::client::PlaylistPage) -> Self {
+        Self {
+            tracks: p.tracks.into_iter().map(Into::into).collect(),
+            continuation: p.continuation,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ArtistReleaseGroupInfo {
+    pub title: String,
+    pub cards: Vec<CardItem>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ArtistDetailInfo {
+    pub id: String,
+    pub name: String,
+    pub banner_url: Option<String>,
+    pub subscribers: Option<u64>,
+    pub monthly_audience: Option<u64>,
+    pub subscribed: bool,
+    pub channel_id: Option<String>,
+    pub mix_id: Option<String>,
+    pub description: Option<String>,
+    pub top_tracks: Vec<TrackItem>,
+    pub top_playlist_id: Option<String>,
+    pub releases: Vec<ArtistReleaseGroupInfo>,
+    pub similar: Vec<CardItem>,
+}
+
+impl From<ytm_core::client::ArtistDetail> for ArtistDetailInfo {
+    fn from(a: ytm_core::client::ArtistDetail) -> Self {
+        Self {
+            id: a.id,
+            name: a.name,
+            banner_url: a.banner_url,
+            subscribers: a.subscribers,
+            monthly_audience: a.monthly_audience,
+            subscribed: a.subscribed,
+            channel_id: a.channel_id,
+            mix_id: a.mix_id,
+            description: a.description,
+            top_tracks: a.top_tracks.into_iter().map(Into::into).collect(),
+            top_playlist_id: a.top_playlist_id,
+            releases: a
+                .releases
+                .into_iter()
+                .map(|r| ArtistReleaseGroupInfo {
+                    title: r.title,
+                    cards: r.cards.into_iter().map(Into::into).collect(),
+                })
+                .collect(),
+            similar: a.similar.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TrackRatingValue {
+    Like,
+    Dislike,
+    Indifferent,
+    Unknown,
+}
+
+impl From<ytm_core::client::TrackRating> for TrackRatingValue {
+    fn from(r: ytm_core::client::TrackRating) -> Self {
+        match r {
+            ytm_core::client::TrackRating::Like => Self::Like,
+            ytm_core::client::TrackRating::Dislike => Self::Dislike,
+            ytm_core::client::TrackRating::Indifferent => Self::Indifferent,
+            ytm_core::client::TrackRating::Unknown => Self::Unknown,
+        }
+    }
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct ResolvedStreamInfo {
     pub url: String,
@@ -95,19 +290,7 @@ impl YtmBridge {
 
     pub fn search(&self, query: String) -> Result<Vec<TrackItem>, YtmError> {
         let items = self.rt.block_on(self.client.search(&query))?;
-        Ok(items
-            .into_iter()
-            .map(|t| TrackItem {
-                id: t.id,
-                title: t.title,
-                artists: t.artists,
-                album: t.album,
-                duration_secs: t.duration_secs,
-                thumbnail_url: t.thumbnail_url,
-                is_explicit: t.is_explicit,
-                is_video: t.is_video,
-            })
-            .collect())
+        Ok(items.into_iter().map(Into::into).collect())
     }
 
     pub fn resolve_stream(&self, video_id: String) -> Result<ResolvedStreamInfo, YtmError> {
@@ -140,5 +323,122 @@ impl YtmBridge {
 
     pub fn is_signed_in(&self) -> bool {
         self.client.is_signed_in()
+    }
+
+    pub fn saved_playlists(&self) -> Result<Vec<CardItem>, YtmError> {
+        let cards = self.rt.block_on(self.client.saved_playlists())?;
+        Ok(cards.into_iter().map(Into::into).collect())
+    }
+
+    pub fn saved_albums(&self) -> Result<Vec<CardItem>, YtmError> {
+        let cards = self.rt.block_on(self.client.saved_albums())?;
+        Ok(cards.into_iter().map(Into::into).collect())
+    }
+
+    pub fn subscribed_artists(&self) -> Result<Vec<CardItem>, YtmError> {
+        let cards = self.rt.block_on(self.client.subscribed_artists())?;
+        Ok(cards.into_iter().map(Into::into).collect())
+    }
+
+    pub fn liked_songs(&self, limit: Option<u32>) -> Result<CollectionDetailInfo, YtmError> {
+        let detail = self
+            .rt
+            .block_on(self.client.liked_songs(limit.map(|n| n as usize)))?;
+        Ok(detail.into())
+    }
+
+    pub fn playlist(&self, id: String, limit: Option<u32>) -> Result<CollectionDetailInfo, YtmError> {
+        let detail = self
+            .rt
+            .block_on(self.client.playlist(&id, limit.map(|n| n as usize)))?;
+        Ok(detail.into())
+    }
+
+    pub fn playlist_more(&self, continuation: String) -> Result<PlaylistPageInfo, YtmError> {
+        let page = self.rt.block_on(self.client.playlist_more(&continuation))?;
+        Ok(page.into())
+    }
+
+    pub fn album(&self, id: String) -> Result<CollectionDetailInfo, YtmError> {
+        let detail = self.rt.block_on(self.client.album(&id))?;
+        Ok(detail.into())
+    }
+
+    pub fn artist(&self, id: String) -> Result<ArtistDetailInfo, YtmError> {
+        let detail = self.rt.block_on(self.client.artist(&id))?;
+        Ok(detail.into())
+    }
+
+    pub fn create_playlist(&self, title: String, video_id: Option<String>) -> Result<String, YtmError> {
+        let id = self
+            .rt
+            .block_on(self.client.create_playlist(&title, video_id.as_deref()))?;
+        Ok(id)
+    }
+
+    pub fn edit_playlist(
+        &self,
+        id: String,
+        title: String,
+        description: String,
+        privacy: Option<String>,
+    ) -> Result<(), YtmError> {
+        self.rt
+            .block_on(self.client.edit_playlist(&id, &title, &description, privacy.as_deref()))?;
+        Ok(())
+    }
+
+    pub fn delete_playlist(&self, id: String) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.delete_playlist(&id))?;
+        Ok(())
+    }
+
+    pub fn add_playlist_tracks(
+        &self,
+        playlist_id: String,
+        video_ids: Vec<String>,
+        skip_duplicates: bool,
+    ) -> Result<bool, YtmError> {
+        let ok = self
+            .rt
+            .block_on(self.client.add_videos(&playlist_id, &video_ids, skip_duplicates))?;
+        Ok(ok)
+    }
+
+    pub fn remove_playlist_track(
+        &self,
+        playlist_id: String,
+        video_id: String,
+        set_id: Option<String>,
+    ) -> Result<(), YtmError> {
+        self.rt
+            .block_on(self.client.remove_video(&playlist_id, &video_id, set_id.as_deref()))?;
+        Ok(())
+    }
+
+    pub fn set_track_like(&self, video_id: String, liked: bool) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.set_like(&video_id, liked))?;
+        Ok(())
+    }
+
+    pub fn dislike_track(&self, video_id: String) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.dislike(&video_id))?;
+        Ok(())
+    }
+
+    pub fn track_rating(&self, video_id: String) -> Result<TrackRatingValue, YtmError> {
+        let rating = self.rt.block_on(self.client.song_rating(&video_id))?;
+        Ok(rating.into())
+    }
+
+    pub fn save_collection(&self, playlist_id: String, save: bool) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.save_collection(&playlist_id, save))?;
+        Ok(())
+    }
+
+    pub fn set_artist_subscribed(&self, channel_id: String, subscribed: bool) -> Result<(), YtmError> {
+        self.rt
+            .block_on(self.client.set_subscribed(&channel_id, subscribed))?;
+        Ok(())
     }
 }
