@@ -119,6 +119,8 @@ fun LibraryScreen(
     onOpenCard: (CardItem) -> Unit,
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
+    onPlayNext: (TrackItem) -> Unit,
+    onAddToQueue: (TrackItem) -> Unit,
     onLoadMoreLiked: () -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onToggleLike: (TrackItem, Boolean) -> Unit,
@@ -210,6 +212,8 @@ fun LibraryScreen(
                 onRetry = onRefreshCurrentTab,
                 onPlayTracks = onPlayTracks,
                 onShuffleTracks = onShuffleTracks,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
                 onLoadMore = onLoadMoreLiked,
                 onAddToPlaylist = onAddToPlaylist,
                 onUnlikeTrack = { track -> onToggleLike(track, false) },
@@ -278,6 +282,8 @@ private fun LikedSongsSection(
     onRetry: () -> Unit,
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
+    onPlayNext: (TrackItem) -> Unit,
+    onAddToQueue: (TrackItem) -> Unit,
     onLoadMore: () -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onUnlikeTrack: (TrackItem) -> Unit,
@@ -323,6 +329,8 @@ private fun LikedSongsSection(
                         active = currentTrackId == item.track.id,
                         onClick = { onPlayTracks(allTracks, idx) },
                         menuActions = listOf(
+                            TrackMenuAction("Play next") { onPlayNext(item.track) },
+                            TrackMenuAction("Add to queue") { onAddToQueue(item.track) },
                             TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) },
                             TrackMenuAction("Remove like") { onUnlikeTrack(item.track) },
                         ),
@@ -348,6 +356,8 @@ fun CollectionDetailScreen(
     onBack: () -> Unit,
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
+    onPlayNext: (TrackItem) -> Unit,
+    onAddToQueue: (TrackItem) -> Unit,
     onLoadMore: () -> Unit,
     onEditPlaylist: () -> Unit,
     onDeletePlaylist: () -> Unit,
@@ -477,6 +487,8 @@ fun CollectionDetailScreen(
                 key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
             ) { idx, item ->
                 val actions = buildList {
+                    add(TrackMenuAction("Play next") { onPlayNext(item.track) })
+                    add(TrackMenuAction("Add to queue") { onAddToQueue(item.track) })
                     add(TrackMenuAction("Like song") { onLikeTrack(item.track) })
                     add(TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) })
                     if (detail.owned) {
@@ -510,6 +522,8 @@ fun ArtistDetailScreen(
     onToggleSubscribe: (String, Boolean) -> Unit,
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
+    onPlayNext: (TrackItem) -> Unit,
+    onAddToQueue: (TrackItem) -> Unit,
     onOpenCard: (CardItem) -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
@@ -611,6 +625,8 @@ fun ArtistDetailScreen(
                         active = currentTrackId == track.id,
                         onClick = { onPlayTracks(detail.topTracks, idx) },
                         menuActions = listOf(
+                            TrackMenuAction("Play next") { onPlayNext(track) },
+                            TrackMenuAction("Add to queue") { onAddToQueue(track) },
                             TrackMenuAction("Like song") { onLikeTrack(track) },
                             TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
                         ),

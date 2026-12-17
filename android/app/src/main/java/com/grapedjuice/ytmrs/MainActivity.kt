@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
@@ -128,6 +129,10 @@ data class PlayerUiState(
     val editingPlaylist: CollectionDetailInfo? = null,
     val deletingPlaylist: CollectionDetailInfo? = null,
     val addToPlaylistTrack: TrackItem? = null,
+    val queue: List<QueueEntry> = emptyList(),
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val shuffleEnabled: Boolean = false,
+    val showQueueSheet: Boolean = false,
 )
 
 class MainViewModel(
@@ -141,7 +146,7 @@ class MainViewModel(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private val bridge: YtmBridge by lazy {
-        YtmBridge(dataDir.absolutePath)
+        AppBridge.get(application)
     }
 
     private var controller: MediaController? = null
@@ -169,13 +174,19 @@ class MainViewModel(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            val restored = TrackMediaMapper.toTrackItem(mediaItem)
-            if (restored != null) {
-                _state.update { state ->
-                    if (state.currentTrack?.id == restored.id) state
-                    else state.copy(currentTrack = restored)
-                }
-            }
+            controller?.let { syncQueueFromController(it) }
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            controller?.let { syncQueueFromController(it) }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            _state.update { it.copy(repeatMode = repeatMode) }
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            _state.update { it.copy(shuffleEnabled = shuffleModeEnabled) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -264,7 +275,35 @@ class MainViewModel(
                 isBuffering = mc.playbackState == Player.STATE_BUFFERING,
                 positionMs = mc.currentPosition.coerceAtLeast(0L),
                 durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs,
+                repeatMode = mc.repeatMode,
+                shuffleEnabled = mc.shuffleModeEnabled,
             )
+        }
+        syncQueueFromController(mc)
+    }
+
+    private fun syncQueueFromController(mc: MediaController) {
+        val count = mc.mediaItemCount
+        val currentIdx = mc.currentMediaItemIndex
+        val entries = buildList(count) {
+            for (i in 0 until count) {
+                val track = TrackMediaMapper.toTrackItem(mc.getMediaItemAt(i)) ?: continue
+                add(QueueEntry(index = i, track = track, isCurrent = i == currentIdx))
+            }
+        }
+        val activeTrack = entries.firstOrNull { it.isCurrent }?.track
+            ?: TrackMediaMapper.toTrackItem(mc.currentMediaItem)
+        val prevId = _state.value.currentTrack?.id
+        _state.update {
+            it.copy(
+                queue = entries,
+                currentTrack = activeTrack ?: it.currentTrack,
+                repeatMode = mc.repeatMode,
+                shuffleEnabled = mc.shuffleModeEnabled,
+            )
+        }
+        if (activeTrack != null && activeTrack.id != prevId) {
+            refreshCurrentTrackRating(activeTrack.id)
         }
     }
 
@@ -917,17 +956,136 @@ class MainViewModel(
         }
     }
 
-    fun playTrackList(tracks: List<TrackItem>, index: Int) {
+    fun playTrackList(tracks: List<TrackItem>, index: Int, shuffled: Boolean = false) {
         if (tracks.isEmpty()) return
         activeTrackList = tracks
-        val safeIdx = index.coerceIn(0, tracks.lastIndex)
-        playTrack(tracks[safeIdx], keepActiveList = true)
+        val safeIdx = if (shuffled) tracks.indices.random() else index.coerceIn(0, tracks.lastIndex)
+        val targetTrack = tracks[safeIdx]
+        val mediaItems = tracks.map { TrackMediaMapper.buildQueuedMediaItem(it) }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    currentTrack = targetTrack,
+                    currentTrackRating = TrackRatingValue.UNKNOWN,
+                    error = null,
+                    statusNote = if (shuffled) "Shuffling ${tracks.size} tracks" else "${tracks.size} tracks queued",
+                )
+            }
+            refreshCurrentTrackRating(targetTrack.id)
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    mc.shuffleModeEnabled = shuffled
+                    mc.setMediaItems(mediaItems, safeIdx, 0L)
+                    mc.prepare()
+                    mc.play()
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(error = "Playback failed: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     fun shuffleTrackList(tracks: List<TrackItem>) {
-        if (tracks.isEmpty()) return
-        val shuffled = tracks.shuffled()
-        playTrackList(shuffled, 0)
+        playTrackList(tracks, 0, shuffled = true)
+    }
+
+    fun playNext(track: TrackItem) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    if (mc.mediaItemCount == 0) {
+                        playTrack(track)
+                    } else {
+                        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+                        mc.addMediaItem(insertIndex, TrackMediaMapper.buildQueuedMediaItem(track))
+                        _state.update { it.copy(statusNote = "Playing \"${track.title}\" next") }
+                    }
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(error = "Queue failed: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun addToQueue(track: TrackItem) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    if (mc.mediaItemCount == 0) {
+                        playTrack(track)
+                    } else {
+                        mc.addMediaItem(TrackMediaMapper.buildQueuedMediaItem(track))
+                        _state.update { it.copy(statusNote = "Added \"${track.title}\" to queue") }
+                    }
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(error = "Queue failed: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun openQueueSheet() {
+        _state.update { it.copy(showQueueSheet = true) }
+    }
+
+    fun dismissQueueSheet() {
+        _state.update { it.copy(showQueueSheet = false) }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val mc = controller ?: return
+        if (index !in 0 until mc.mediaItemCount) return
+        mc.seekTo(index, 0L)
+        mc.prepare()
+        mc.play()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val mc = controller ?: return
+        if (fromIndex !in 0 until mc.mediaItemCount || toIndex !in 0 until mc.mediaItemCount) return
+        if (fromIndex != toIndex) {
+            mc.moveMediaItem(fromIndex, toIndex)
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        val mc = controller ?: return
+        if (index !in 0 until mc.mediaItemCount) return
+        mc.removeMediaItem(index)
+    }
+
+    fun clearUpcomingQueue() {
+        val mc = controller ?: return
+        val cur = mc.currentMediaItemIndex
+        if (mc.mediaItemCount <= 1) return
+        if (cur in 0 until mc.mediaItemCount) {
+            if (cur + 1 < mc.mediaItemCount) {
+                mc.removeMediaItems(cur + 1, mc.mediaItemCount)
+            }
+            if (cur > 0) {
+                mc.removeMediaItems(0, cur)
+            }
+        }
+    }
+
+    fun toggleRepeatMode() {
+        val mc = controller ?: return
+        val nextMode = when (mc.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        mc.repeatMode = nextMode
+    }
+
+    fun toggleShuffleMode() {
+        val mc = controller ?: return
+        mc.shuffleModeEnabled = !mc.shuffleModeEnabled
     }
 
     fun search(autoplayFirst: Boolean = false) {
@@ -1013,11 +1171,12 @@ class MainViewModel(
     }
 
     private suspend fun startServicePlayback(track: TrackItem, resolved: ResolvedStreamInfo) {
+        ResolvedStreamCache.put(track.id, resolved)
         StreamHeaderRegistry.put(resolved.url, resolved.userAgent, resolved.headers)
         val mediaItem = TrackMediaMapper.buildMediaItem(track, resolved.url, resolved.mimeType)
         withContext(Dispatchers.Main) {
             val mc = awaitController()
-            mc.setMediaItem(mediaItem)
+            mc.setMediaItems(listOf(mediaItem), 0, 0L)
             mc.prepare()
             mc.play()
         }
@@ -1254,6 +1413,21 @@ fun YtmScreen(
         )
     }
 
+    if (state.showQueueSheet) {
+        QueueBottomSheet(
+            queue = state.queue,
+            repeatMode = state.repeatMode,
+            shuffleEnabled = state.shuffleEnabled,
+            onDismiss = viewModel::dismissQueueSheet,
+            onJumpToIndex = viewModel::jumpToQueueIndex,
+            onMoveItem = viewModel::moveQueueItem,
+            onRemoveItem = viewModel::removeQueueItem,
+            onToggleRepeat = viewModel::toggleRepeatMode,
+            onToggleShuffle = viewModel::toggleShuffleMode,
+            onClearUpcoming = viewModel::clearUpcomingQueue,
+        )
+    }
+
     state.account?.takeIf { state.showAccountDialog }?.let { account ->
         AlertDialog(
             onDismissRequest = viewModel::dismissAccountDialog,
@@ -1318,6 +1492,8 @@ fun YtmScreen(
                         statusNote = state.statusNote,
                         canRate = state.account != null,
                         isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
+                        queueCount = state.queue.size,
+                        onOpenQueue = viewModel::openQueueSheet,
                         onToggleLike = viewModel::toggleCurrentTrackLike,
                         onTogglePlayPause = viewModel::togglePlayPause,
                         onPrevious = viewModel::skipPrevious,
@@ -1437,6 +1613,8 @@ fun YtmScreen(
                     onBack = viewModel::popDetail,
                     onPlayTracks = viewModel::playTrackList,
                     onShuffleTracks = viewModel::shuffleTrackList,
+                    onPlayNext = viewModel::playNext,
+                    onAddToQueue = viewModel::addToQueue,
                     onLoadMore = viewModel::loadMoreCollectionDetail,
                     onEditPlaylist = { viewModel.openEditPlaylist(topDetail.detail) },
                     onDeletePlaylist = { viewModel.requestDeletePlaylist(topDetail.detail) },
@@ -1457,6 +1635,8 @@ fun YtmScreen(
                     onToggleSubscribe = viewModel::toggleSubscribeArtist,
                     onPlayTracks = viewModel::playTrackList,
                     onShuffleTracks = viewModel::shuffleTrackList,
+                    onPlayNext = viewModel::playNext,
+                    onAddToQueue = viewModel::addToQueue,
                     onOpenCard = viewModel::openCard,
                     onAddToPlaylist = viewModel::openAddToPlaylist,
                     onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
@@ -1529,6 +1709,8 @@ fun YtmScreen(
                                         active = active,
                                         onClick = { viewModel.playTrack(track) },
                                         menuActions = listOf(
+                                            TrackMenuAction("Play next") { viewModel.playNext(track) },
+                                            TrackMenuAction("Add to queue") { viewModel.addToQueue(track) },
                                             TrackMenuAction("Like song") { viewModel.setTrackLike(track, true) },
                                             TrackMenuAction("Add to playlist") { viewModel.openAddToPlaylist(track) },
                                         ),
@@ -1559,6 +1741,8 @@ fun YtmScreen(
                         onOpenCard = viewModel::openCard,
                         onPlayTracks = viewModel::playTrackList,
                         onShuffleTracks = viewModel::shuffleTrackList,
+                        onPlayNext = viewModel::playNext,
+                        onAddToQueue = viewModel::addToQueue,
                         onLoadMoreLiked = viewModel::loadMoreLiked,
                         onAddToPlaylist = viewModel::openAddToPlaylist,
                         onToggleLike = viewModel::setTrackLike,
@@ -1769,6 +1953,8 @@ private fun MiniPlayerBar(
     statusNote: String?,
     canRate: Boolean,
     isLiked: Boolean,
+    queueCount: Int,
+    onOpenQueue: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -1782,22 +1968,24 @@ private fun MiniPlayerBar(
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenQueue)
             ) {
                 AsyncImage(
                     model = track.thumbnailUrl,
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
@@ -1815,15 +2003,16 @@ private fun MiniPlayerBar(
                     )
                 }
                 if (canRate) {
-                    IconButton(onClick = onToggleLike) {
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = if (isLiked) "Unlike" else "Like",
                             tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                IconButton(onClick = onPrevious) {
+                IconButton(onClick = onPrevious, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
                         contentDescription = "Previous",
@@ -1832,22 +2021,30 @@ private fun MiniPlayerBar(
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier
-                            .padding(8.dp)
-                            .size(28.dp),
+                            .padding(6.dp)
+                            .size(24.dp),
                         strokeWidth = 2.5.dp,
                     )
                 } else {
-                    IconButton(onClick = onTogglePlayPause) {
+                    IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                         )
                     }
                 }
-                IconButton(onClick = onNext) {
+                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Next",
+                    )
+                }
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = "Queue ($queueCount)",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

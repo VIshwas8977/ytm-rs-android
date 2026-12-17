@@ -72,12 +72,10 @@ internal object TrackMediaMapper {
     private const val EXTRA_THUMB_URL = "com.grapedjuice.ytmrs.THUMB_URL"
     private const val EXTRA_IS_EXPLICIT = "com.grapedjuice.ytmrs.IS_EXPLICIT"
     private const val EXTRA_IS_VIDEO = "com.grapedjuice.ytmrs.IS_VIDEO"
+    const val YTMRS_SCHEME = "ytmrs"
+    const val YTMRS_TRACK_HOST = "track"
 
-    fun buildMediaItem(
-        track: TrackItem,
-        streamUrl: String,
-        mimeType: String,
-    ): MediaItem {
+    private fun buildMetadata(track: TrackItem): MediaMetadata {
         val metaExtras = bundleOf(
             EXTRA_TRACK_ID to track.id,
             EXTRA_ALBUM to track.album,
@@ -86,14 +84,38 @@ internal object TrackMediaMapper {
             EXTRA_IS_EXPLICIT to track.isExplicit,
             EXTRA_IS_VIDEO to track.isVideo,
         )
-        val reqExtras = bundleOf(EXTRA_MIME_TYPE to mimeType)
-        val metadata = MediaMetadata.Builder()
+        return MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artists)
             .setAlbumTitle(track.album)
             .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
             .setExtras(metaExtras)
             .build()
+    }
+
+    fun buildQueuedMediaItem(track: TrackItem): MediaItem {
+        val placeholderUri = android.net.Uri.Builder()
+            .scheme(YTMRS_SCHEME)
+            .authority(YTMRS_TRACK_HOST)
+            .appendPath(track.id)
+            .build()
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(placeholderUri)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(placeholderUri)
+            .setMediaMetadata(buildMetadata(track))
+            .setRequestMetadata(requestMetadata)
+            .build()
+    }
+
+    fun buildMediaItem(
+        track: TrackItem,
+        streamUrl: String,
+        mimeType: String,
+    ): MediaItem {
+        val reqExtras = bundleOf(EXTRA_MIME_TYPE to mimeType)
         val requestMetadata = MediaItem.RequestMetadata.Builder()
             .setMediaUri(android.net.Uri.parse(streamUrl))
             .setExtras(reqExtras)
@@ -102,7 +124,7 @@ internal object TrackMediaMapper {
             .setMediaId(track.id)
             .setUri(streamUrl)
             .setMimeType(mimeType)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(buildMetadata(track))
             .setRequestMetadata(requestMetadata)
             .build()
     }
@@ -141,19 +163,30 @@ class PlaybackService : MediaSessionService() {
 
         val okHttpClient = OkHttpClient.Builder().build()
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        val appContext = applicationContext
         val resolvingDataSourceFactory = ResolvingDataSource.Factory(okHttpDataSourceFactory) { dataSpec ->
-            val resolvedHeaders = StreamHeaderRegistry.get(dataSpec.uri.toString())
-            if (resolvedHeaders == null) {
-                dataSpec
+            if (dataSpec.uri.scheme == TrackMediaMapper.YTMRS_SCHEME &&
+                dataSpec.uri.host == TrackMediaMapper.YTMRS_TRACK_HOST
+            ) {
+                val videoId = dataSpec.uri.lastPathSegment
+                    ?: throw java.io.IOException("Missing track id in URI")
+                val resolved = ResolvedStreamCache.getValid(videoId)
+                    ?: try {
+                        AppBridge.get(appContext).resolveStream(videoId).also { info ->
+                            ResolvedStreamCache.put(videoId, info)
+                            StreamHeaderRegistry.put(info.url, info.userAgent, info.headers)
+                        }
+                    } catch (t: Throwable) {
+                        throw java.io.IOException("Failed to resolve stream for $videoId: ${t.message}", t)
+                    }
+                applyStreamHeaders(dataSpec, android.net.Uri.parse(resolved.url), resolved.userAgent, resolved.headers)
             } else {
-                val merged = LinkedHashMap<String, String>(dataSpec.httpRequestHeaders)
-                if (resolvedHeaders.userAgent.isNotBlank()) {
-                    merged["User-Agent"] = resolvedHeaders.userAgent
+                val resolvedHeaders = StreamHeaderRegistry.get(dataSpec.uri.toString())
+                if (resolvedHeaders == null) {
+                    dataSpec
+                } else {
+                    applyStreamHeaders(dataSpec, dataSpec.uri, resolvedHeaders.userAgent, resolvedHeaders.headers)
                 }
-                for ((key, value) in resolvedHeaders.headers) {
-                    merged[key] = value
-                }
-                dataSpec.buildUpon().setHttpRequestHeaders(merged).build()
             }
         }
 
@@ -168,6 +201,14 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                exoPlayer.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }?.let { id ->
+                    ResolvedStreamCache.invalidate(id)
+                }
+            }
+        })
 
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun getAvailableCommands(): Player.Commands {
@@ -279,5 +320,24 @@ class PlaybackService : MediaSessionService() {
     companion object {
         private const val PLAYBACK_CHANNEL_ID = "ytm_rs_playback"
         private const val RESTART_THRESHOLD_MS = 3_000L
+
+        private fun applyStreamHeaders(
+            dataSpec: androidx.media3.datasource.DataSpec,
+            uri: android.net.Uri,
+            userAgent: String,
+            headers: Map<String, String>,
+        ): androidx.media3.datasource.DataSpec {
+            val merged = LinkedHashMap<String, String>(dataSpec.httpRequestHeaders)
+            if (userAgent.isNotBlank()) {
+                merged["User-Agent"] = userAgent
+            }
+            for ((key, value) in headers) {
+                merged[key] = value
+            }
+            return dataSpec.buildUpon()
+                .setUri(uri)
+                .setHttpRequestHeaders(merged)
+                .build()
+        }
     }
 }

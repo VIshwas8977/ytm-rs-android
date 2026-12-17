@@ -32,3 +32,16 @@ adb install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 4. Tap **Liked**: verify liked songs load, tap **Load more** if present to paginate, tap **Play** / **Shuffle** to play, and test removing a like via the track `⋮` menu (`Remove like`) or toggling the heart icon in the mini-player bar.
 5. On **Playlists**, tap **+ New playlist**, create a test playlist, open it, add a track via `⋮ -> Add to playlist` from Search or Liked, rename it via the pencil icon (`Edit`), remove a track via `⋮ -> Remove from playlist`, and finally delete the test playlist via the trash icon (`Delete`).
 6. On **Albums** and **Artists**, open an album (`Play` / `Shuffle` / `Favorite` save toggle) and an artist (`Subscribe` / `Subscribed` toggle, **Top songs**, **Albums/Singles** release cards).
+
+---
+
+## Task C: Queue
+**Status:** Built (`cargo check -p ytm-rs`, `cargo check -p ytm-core -p ytm-android-bindings`, and `assembleDebug` succeeded); not yet device-tested on queue UI taps.
+
+**Steps to test on your phone:**
+1. Open a playlist, album, or **Liked** and tap **Play** (or **Shuffle**).
+2. Tap the **Queue** button (or mini-player title/artwork area) to open the **Up Next** sheet.
+3. Verify the queued tracks list highlights the currently playing track cleanly.
+4. From Search or any track `⋮` menu, test **Play next** and **Add to queue**, then open **Up Next** and confirm the track was inserted right after current vs at the end.
+5. Tap **Move up** / **Move down** (`↑`/`↓`) arrows, tap **Remove** (`×`), tap another queued row to jump directly (verifying lazy `ytmrs://track/<id>` stream resolution plays it smoothly), and test **Next** / **Previous** both in the mini-player and notification/lock-screen.
+6. Test **Shuffle** toggle and **Repeat** cycle (**Off → All → One → Off**), plus **Clear upcoming**.
