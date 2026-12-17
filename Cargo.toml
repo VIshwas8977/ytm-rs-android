@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "ytm-core", "ytm-android-bindings"]
+
 [package]
 name = "ytm-rs"
 version = "0.4.2"
@@ -7,6 +10,7 @@ repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
 [dependencies]
+ytm-core = { path = "ytm-core", features = ["egui-types", "keyring-vault", "windows-vault", "turnstile", "desktop-audio", "desktop-codecs"] }
 anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"

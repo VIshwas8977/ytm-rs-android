@@ -111,6 +111,7 @@ impl StreamInfo {
     /// say, with its average bitrate over `duration_ms`. Where that's not known (a file
     /// found in the folder), its header says. One that keeps every sample says its bit
     /// depth and sample rate too.
+    #[cfg(feature = "desktop-codecs")]
     pub fn downloaded(ext: &str, data: &[u8], duration_ms: u64) -> Self {
         let ext = ext.to_ascii_lowercase();
         let read = content(data);
@@ -175,6 +176,7 @@ fn khz(rate: u32) -> String {
 }
 
 /// What a file says of itself.
+#[cfg(feature = "desktop-codecs")]
 struct Content {
     codec: Codec,
     /// Bits a sample, for a codec that keeps every one of them as a whole number.
@@ -187,6 +189,7 @@ struct Content {
 /// What a file is, by its header alone and never by its name: `None` for one that isn't
 /// a kind of audio file known here. A kind that is, holding a codec that isn't (Vorbis
 /// in an Ogg or a WebM), is `Codec::Unknown`, not what its extension would have meant.
+#[cfg(feature = "desktop-codecs")]
 fn content(data: &[u8]) -> Option<Content> {
     use lofty::config::ParseOptions;
     use lofty::file::{AudioFile, FileType};
@@ -242,6 +245,7 @@ fn content(data: &[u8]) -> Option<Content> {
 
 /// Whether a WAV's samples are floating-point numbers, by its "fmt " chunk: format 3, or
 /// the extended format whose own format is.
+#[cfg(feature = "desktop-codecs")]
 fn wav_float(data: &[u8]) -> bool {
     let mut at = 12usize;
     while let Some(head) = data.get(at..at.saturating_add(8)) {
@@ -423,9 +427,12 @@ mod tests {
             assert_eq!(i.bit_depth, None);
         }
         // Opus is, in either.
-        let webm = include_bytes!("testdata/opus.webm");
-        assert_eq!(StreamInfo::downloaded("webm", webm, 1_010).codec, Codec::Opus);
-        assert_eq!(StreamInfo::downloaded("m4a", &crate::opus::webm_to_ogg(webm).unwrap(), 1_010).codec, Codec::Opus);
+        #[cfg(feature = "desktop-tests")]
+        {
+            let webm = include_bytes!("testdata/opus.webm");
+            assert_eq!(StreamInfo::downloaded("webm", webm, 1_010).codec, Codec::Opus);
+            assert_eq!(StreamInfo::downloaded("m4a", &crate::opus::webm_to_ogg(webm).unwrap(), 1_010).codec, Codec::Opus);
+        }
         // A WAV of whole-number samples says how many bits each has;
         assert_eq!(pill("wav", &wav(1, 16, 44_100, false)).as_deref(), Some("WAV · 16-bit · 44.1 kHz"));
         assert_eq!(pill("wav", &wav(1, 24, 48_000, false)).as_deref(), Some("WAV · 24-bit · 48 kHz"));
@@ -465,6 +472,7 @@ mod tests {
         assert_eq!((i.codec, i.kbps), (Codec::Aac, None));
     }
 
+    #[cfg(feature = "desktop-tests")]
     #[test]
     fn a_downloaded_file_without_a_length_reads_it_from_its_header() {
         // A real Opus file: 1.01 s, as the app saves it.

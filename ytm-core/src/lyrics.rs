@@ -45,6 +45,12 @@ pub fn netease_enabled() -> bool {
 /// One source of lyrics, in the extension's default priority order (its
 /// `PROVIDER_CONFIGS`, with YouTube Music's own plain lyrics last instead of its two
 /// YouTube sources).
+static TURNSTILE_OBTAIN: std::sync::OnceLock<fn(PathBuf) -> anyhow::Result<String>> = std::sync::OnceLock::new();
+
+pub fn register_turnstile(f: fn(PathBuf) -> anyhow::Result<String>) {
+    let _ = TURNSTILE_OBTAIN.set(f);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Provider {
     BLyricsRich,
@@ -509,7 +515,7 @@ const PROXY_RETRY_ALONE: Duration = Duration::from_secs(60);
 const RECENT: usize = 8;
 /// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds). Kept
 /// under the 30 days Spicy Lyrics allows them to be kept.
-pub(crate) const CACHE_TTL: u64 = 28 * 24 * 3600;
+pub const CACHE_TTL: u64 = 28 * 24 * 3600;
 const _: () = assert!(CACHE_TTL < 30 * 24 * 3600);
 const CACHE_TTL_NONE: u64 = 3 * 24 * 3600;
 
@@ -930,7 +936,11 @@ impl Client {
             anyhow::bail!("lyrics verification failed recently; retrying later");
         }
         let profile = self.webview_profile.clone();
-        let turnstile = match tokio::task::spawn_blocking(move || crate::turnstile::obtain(profile)).await? {
+        let obtain = TURNSTILE_OBTAIN
+            .get()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("Turnstile verification is not available on this platform"))?;
+        let turnstile = match tokio::task::spawn_blocking(move || obtain(profile)).await? {
             Ok(t) => t,
             Err(e) => {
                 *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now());

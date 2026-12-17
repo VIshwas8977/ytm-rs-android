@@ -1,0 +1,66 @@
+[package]
+name = "ytm-core"
+version = "0.4.2"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/grapedjuice/ytm-rs"
+description = "Headless YouTube Music core library for ytm-rs"
+
+[features]
+default = []
+rustls = ["reqwest/rustls-tls"]
+native-tls-client = ["reqwest/default-tls"]
+egui-types = ["dep:egui"]
+keyring-vault = ["dep:keyring"]
+windows-vault = ["dep:windows"]
+turnstile = []
+desktop-audio = []
+desktop-codecs = ["dep:lofty"]
+desktop-tests = []
+
+[dependencies]
+anyhow = "1.0.104"
+base64 = "0.22.1"
+bytes = "1.12.1"
+crossbeam-channel = "0.5.17"
+directories = "6.0.0"
+egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"], optional = true }
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+fluent-templates = "0.15.1"
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+localzone = "0.3.1"
+lofty = { version = "0.25.5", optional = true }
+log = "0.4.34"
+mpeg2ts-reader = "0.18.2"
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "socks"] }
+roxmltree = "0.21.1"
+rquickjs = "0.14.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha1 = "0.10.7"
+sha2 = "0.10.9"
+sys-locale = "0.3.2"
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+unicode-normalization = "0.1.26"
+url = "2.5.8"
+uuid = { version = "1.27", features = ["v4"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"], optional = true }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Registry"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

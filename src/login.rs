@@ -16,6 +16,34 @@ use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::WindowBuilder;
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
+pub(crate) fn webview_proxy<'a>(b: WebViewBuilder<'a>, unbound: bool) -> WebViewBuilder<'a> {
+    #[cfg(windows)]
+    {
+        use crate::proxy::{Setting, active};
+        use wry::WebViewBuilderExtWindows;
+        const DEFAULT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+        let features = if unbound { format!("{DEFAULT},DeviceBoundSessions,EnableBoundSessionCredentials") } else { DEFAULT.to_owned() };
+        match (active(), active().resolve()) {
+            (Setting::Off, _) => return b.with_additional_browser_args(format!("{features} --no-proxy-server")),
+            (Setting::Custom(_), Some(p)) => {
+                let scheme = if p.scheme().starts_with("socks") { "socks5" } else { p.scheme() };
+                let (host, port) = (p.host_str().unwrap_or_default(), p.port_or_known_default().unwrap_or(8080));
+                return b.with_additional_browser_args(format!("{features} --proxy-server={scheme}://{host}:{port}"));
+            }
+            _ if unbound => return b.with_additional_browser_args(features),
+            _ => {}
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = unbound;
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::proxy::webkit_proxy() {
+        let endpoint = wry::ProxyEndpoint { host: p.host_str().unwrap_or_default().to_owned(), port: p.port_or_known_default().unwrap_or(8080).to_string() };
+        return b.with_proxy_config(if p.scheme().starts_with("socks") { wry::ProxyConfig::Socks5(endpoint) } else { wry::ProxyConfig::Http(endpoint) });
+    }
+    b
+}
+
 /// Which sign-in.
 #[derive(Clone, Copy)]
 pub enum Site {
@@ -353,7 +381,7 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     // copy the app takes stops working after some hours. Without them Google signs in
     // the way it does Firefox and Safari, and the copy lasts.
     let webview = build_in(
-        crate::proxy::webview(builder, matches!(site, Site::Google))
+        webview_proxy(builder, matches!(site, Site::Google))
             .with_url(site.start())
             .with_on_page_load_handler(move |ev, url| {
                 if matches!(ev, PageLoadEvent::Finished) && url.starts_with(site.home()) {

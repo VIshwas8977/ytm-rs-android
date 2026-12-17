@@ -106,7 +106,7 @@ impl DiskCache {
         let path = self.custom_file(video_id).ok_or_else(|| anyhow::anyhow!("invalid video id"))?;
         let entry = CustomEntry { version: CUSTOM_VERSION, video_id: video_id.to_owned(), set: set.clone() };
         let bytes = encode(&entry).ok_or_else(|| anyhow::anyhow!("failed to encode custom lyrics"))?;
-        crate::cache::write_atomic(&path, &bytes)?;
+        crate::fs_cache::write_atomic(&path, &bytes)?;
         log::info!("lyrics custom: saved {video_id} ({} sources, {} bytes)", set.sources.len(), bytes.len());
         Ok(())
     }
@@ -141,7 +141,7 @@ impl DiskCache {
             return None;
         }
         // Its modified time is when it was last used, which is what the sweep trims by.
-        crate::cache::touch(&path);
+        crate::fs_cache::touch(&path);
         Some(entry.set)
     }
 
@@ -151,7 +151,7 @@ impl DiskCache {
         let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, set: set.clone() };
         let Some(bytes) = encode(&entry) else { return };
         // A download and a play can store one song at once.
-        match crate::cache::write_atomic(&path, &bytes) {
+        match crate::fs_cache::write_atomic(&path, &bytes) {
             Ok(()) => log::info!("lyrics cache: wrote {video_id} ({} sources, {} bytes)", set.sources.len(), bytes.len()),
             Err(e) => log::warn!("lyrics cache: couldn't write {video_id}: {e}"),
         }
@@ -167,7 +167,7 @@ impl DiskCache {
     }
 
     fn sweep_to(&self, now: u64, cap: u64) {
-        let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
+        let (evicted, total) = crate::fs_cache::trim(&self.dir, ".json.gz", cap, |path, _| {
             std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
                 en.version != VERSION || now.saturating_sub(en.saved) >= ttl

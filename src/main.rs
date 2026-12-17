@@ -1,14 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// First: its tr! is used everywhere after.
 #[macro_use]
-mod i18n;
+extern crate ytm_core;
+pub use ytm_core::{i18n, innertube, jsc, locale, lyrics, lyrics_cache, model, proxy, quality, tr, unix_ms, unix_secs, vault, webmusic, ytm, ytmapi};
 mod appicon;
 mod autostart;
 mod fullscreen;
 mod hls;
-mod proxy;
-mod quality;
 mod renderer;
 mod rtss;
 mod airplay;
@@ -31,8 +29,6 @@ mod downloads;
 mod hotkeys;
 mod images;
 mod jam;
-mod innertube;
-mod jsc;
 mod heatmap;
 mod hook;
 mod lastfm;
@@ -42,15 +38,11 @@ mod scrobble_tests;
 mod login;
 mod link;
 mod listenbrainz;
-mod locale;
-mod lyrics;
-mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod m4a;
 mod mp3;
 mod media;
-mod model;
 mod node;
 mod notify;
 mod occluded;
@@ -75,11 +67,7 @@ mod turnstile;
 mod ui;
 mod update;
 mod video;
-mod webmusic;
 mod ytdlp;
-mod ytm;
-mod vault;
-mod ytmapi;
 
 use std::sync::{Arc, OnceLock};
 
@@ -153,6 +141,8 @@ fn main() -> eframe::Result {
     trim_heap_periodically();
     update::clean_portable();
     stream::init_dev_hooks();
+    lyrics::register_turnstile(turnstile::obtain);
+    stream::register_source_hooks(|url, local, headers| Box::pin(async move { sources::get(&url, local, headers).await }), sources::unreachable);
     proxy::init(&data_dir());
     // The user's own audio sources, read from the credential store: off this thread, so
     // the window doesn't wait for it. A song started before they're read plays from YouTube.
@@ -539,16 +529,6 @@ static WAYLAND: OnceLock<(bool, bool)> = OnceLock::new();
 /// watch for keys in the background there.
 pub fn wayland_session() -> bool {
     WAYLAND.get().is_some_and(|w| w.0)
-}
-
-/// Milliseconds since 1970, by the system clock (0 should it be set before then).
-pub fn unix_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-/// Seconds since 1970, by the system clock.
-pub fn unix_secs() -> u64 {
-    unix_ms() / 1000
 }
 
 /// This run's window is a Wayland one (known before the window exists).

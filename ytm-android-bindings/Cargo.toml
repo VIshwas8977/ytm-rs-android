@@ -1,0 +1,29 @@
+[package]
+name = "ytm-android-bindings"
+version = "0.4.2"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/grapedjuice/ytm-rs"
+description = "UniFFI Android bindings for ytm-core"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "ytm_android_bindings"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[dependencies]
+android_logger = "0.14"
+anyhow = "1.0.104"
+log = "0.4.34"
+thiserror = "2.0"
+tokio = { version = "1.53.2", features = ["rt-multi-thread"] }
+uniffi = "0.29"
+ytm-core = { path = "../ytm-core", features = ["rustls"] }

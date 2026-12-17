@@ -317,7 +317,7 @@ pub fn needs_relay() -> bool {
 
 /// The proxy a WebKitGTK window is told. A system one that's `https://`, or that
 /// `NO_PROXY` skips for Google, is left to WebKit, which reads those variables itself.
-fn webkit_proxy() -> Option<url::Url> {
+pub fn webkit_proxy() -> Option<url::Url> {
     match active() {
         Setting::System => system().filter(|p| p.scheme() != "https" && !no_proxy("accounts.google.com")),
         s => s.resolve(),
@@ -375,39 +375,6 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
     client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
     tokio::io::copy_bidirectional(client, &mut upstream).await?;
     Ok(())
-}
-
-/// A sign-in window's webview. WebView2 follows Windows' proxy by itself, so only a
-/// custom proxy, or none at all, needs saying. (Chromium takes no password here: an
-/// authenticated proxy asks for it in the window.) WebKitGTK goes by the desktop's
-/// proxy settings, which outside GNOME and KDE are usually none: it's told whichever
-/// proxy is in effect. `unbound`: no device-bound sessions (see `login::run`).
-pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
-    #[cfg(windows)]
-    {
-        use wry::WebViewBuilderExtWindows;
-        // wry's own defaults, which these arguments replace.
-        const DEFAULT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
-        let features = if unbound { format!("{DEFAULT},DeviceBoundSessions,EnableBoundSessionCredentials") } else { DEFAULT.to_owned() };
-        match (active(), active().resolve()) {
-            (Setting::Off, _) => return b.with_additional_browser_args(format!("{features} --no-proxy-server")),
-            (Setting::Custom(_), Some(p)) => {
-                let scheme = if p.scheme().starts_with("socks") { "socks5" } else { p.scheme() };
-                let (host, port) = (p.host_str().unwrap_or_default(), p.port_or_known_default().unwrap_or(8080));
-                return b.with_additional_browser_args(format!("{features} --proxy-server={scheme}://{host}:{port}"));
-            }
-            _ if unbound => return b.with_additional_browser_args(features),
-            _ => {}
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = unbound;
-    #[cfg(target_os = "linux")]
-    if let Some(p) = webkit_proxy() {
-        let endpoint = wry::ProxyEndpoint { host: p.host_str().unwrap_or_default().to_owned(), port: p.port_or_known_default().unwrap_or(8080).to_string() };
-        return b.with_proxy_config(if p.scheme().starts_with("socks") { wry::ProxyConfig::Socks5(endpoint) } else { wry::ProxyConfig::Http(endpoint) });
-    }
-    b
 }
 
 /// For yt-dlp: `--proxy <url>`, or `--proxy ""` (direct) when the proxy is off. One with
@@ -552,7 +519,7 @@ fn env_var(names: &[&str]) -> Option<url::Url> {
 /// Setup scripts (PAC) aren't read. Elsewhere, the one the environment sets for
 /// https, as reqwest picks it.
 pub fn system() -> Option<url::Url> {
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "windows-vault"))]
     {
         let (enabled, server) = windows_proxy()?;
         if !enabled || server.trim().is_empty() {
@@ -567,11 +534,11 @@ pub fn system() -> Option<url::Url> {
         };
         parse(&addr).ok()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(all(windows, feature = "windows-vault")))]
     env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-vault"))]
 fn windows_proxy() -> Option<(bool, String)> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::w;

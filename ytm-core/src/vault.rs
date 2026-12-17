@@ -24,7 +24,7 @@ fn key(name: &str, data_dir: &Path) -> String {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(all(feature = "keyring-vault", any(windows, target_os = "linux", target_os = "macos")))]
 mod store {
     /// Credential Manager's limit on one secret. Secrets written in parts are read back
     /// by this size everywhere, so those saved in parts by earlier versions still load.
@@ -111,28 +111,28 @@ mod file {
     /// What the file holds. Its mode keeps other users out where files have one; on
     /// Windows they don't, so there it's encrypted to the signed-in Windows user, as the
     /// Credential Manager's entries are: another account or another PC can't read it.
-    #[cfg(not(windows))]
+    #[cfg(not(all(windows, feature = "windows-vault")))]
     fn seal(secret: &[u8]) -> anyhow::Result<Vec<u8>> {
         Ok(secret.to_vec())
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(all(windows, feature = "windows-vault")))]
     fn unseal(sealed: Vec<u8>) -> anyhow::Result<Vec<u8>> {
         Ok(sealed)
     }
 
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "windows-vault"))]
     fn seal(secret: &[u8]) -> anyhow::Result<Vec<u8>> {
         protect(secret, true)
     }
 
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "windows-vault"))]
     fn unseal(sealed: Vec<u8>) -> anyhow::Result<Vec<u8>> {
         protect(&sealed, false)
     }
 
     /// Encrypt (or decrypt) with the Windows user's own key. Never asks anything.
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "windows-vault"))]
     fn protect(data: &[u8], encrypt: bool) -> anyhow::Result<Vec<u8>> {
         use windows::Win32::Foundation::{HLOCAL, LocalFree};
         use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
@@ -223,7 +223,7 @@ mod either {
     /// Tests leave the desktop's keyring alone unless asked (`YTM_TEST_KEYRING=1`): a
     /// locked one doesn't refuse, it waits on its unlock prompt, and the test run with it.
     /// The Credential Manager never asks anything, so on Windows they use it.
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[cfg(all(feature = "keyring-vault", any(windows, target_os = "linux", target_os = "macos")))]
     pub fn use_store() -> bool {
         !cfg!(test) || cfg!(windows) || std::env::var_os("YTM_TEST_KEYRING").is_some()
     }
@@ -237,7 +237,7 @@ mod either {
         if let Ok(Some(s)) = in_file {
             return Ok(Some(s));
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "keyring-vault", any(windows, target_os = "linux", target_os = "macos")))]
         if use_store() {
             match super::store::get(key) {
                 Ok(Some(s)) => return Ok(Some(s)),
@@ -249,7 +249,7 @@ mod either {
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "keyring-vault", any(windows, target_os = "linux", target_os = "macos")))]
         if use_store() {
             match super::store::set(key, secret) {
                 // Saved in the keyring: drop any copy an earlier run left in a file.
@@ -261,7 +261,7 @@ mod either {
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "keyring-vault", any(windows, target_os = "linux", target_os = "macos")))]
         if use_store()
             && let Err(e) = super::store::delete(key)
         {
@@ -291,7 +291,7 @@ pub fn delete(name: &str, data_dir: &Path) {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, windows, feature = "keyring-vault", feature = "windows-vault"))]
 mod tests {
     #[test]
     fn round_trip_across_chunks() {
@@ -350,7 +350,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, windows, feature = "keyring-vault"))]
 mod stress {
     #[test]
     #[ignore]
@@ -378,7 +378,7 @@ mod stress {
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(test, feature = "keyring-vault", any(target_os = "linux", target_os = "macos")))]
 mod unix_tests {
     #[test]
     fn round_trip_in_keyring_or_file() {
