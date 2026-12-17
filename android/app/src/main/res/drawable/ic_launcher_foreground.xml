@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle crimson aura -->
+    <path
+        android:fillColor="#2EFF0033"
+        android:pathData="M54,24A30,30 0 1,1 53.99,24Z" />
+    <!-- Primary vibrant crimson disc -->
+    <path
+        android:fillColor="#FFFF0033"
+        android:pathData="M54,28A26,26 0 1,1 53.99,28Z" />
+    <!-- Crisp inner ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,37.5A16.5,16.5 0 1,1 53.99,37.5Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4" />
+    <!-- Optically centered play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49.5,45.5 L63.5,54 L49.5,62.5 Z" />
+</vector>
