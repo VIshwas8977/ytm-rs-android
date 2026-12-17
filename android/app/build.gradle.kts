@@ -60,11 +60,12 @@ dependencies {
     // JNA required by UniFFI Kotlin bindings
     implementation("net.java.dev.jna:jna:5.16.0@aar")
 
-    // Media3 ExoPlayer + HLS support
+    // Media3 ExoPlayer + HLS + MediaSession support
     val media3Version = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
 
     // OkHttp + Coil for album art
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

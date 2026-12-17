@@ -1,0 +1,283 @@
+package com.grapedjuice.ytmrs
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.core.os.bundleOf
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import okhttp3.OkHttpClient
+import uniffi.ytm_android_bindings.TrackItem
+
+internal data class StreamRequestHeaders(
+    val userAgent: String,
+    val headers: Map<String, String>,
+)
+
+/**
+ * In-process lookup so PlaybackService's OkHttpDataSource attaches the exact per-stream
+ * User-Agent and HTTP headers resolved by ytm-core without serializing sensitive values.
+ */
+internal object StreamHeaderRegistry {
+    private const val MAX_ENTRIES = 64
+    private val lock = Any()
+    private val map = object : LinkedHashMap<String, StreamRequestHeaders>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StreamRequestHeaders>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+
+    fun put(url: String, userAgent: String, headers: Map<String, String>) {
+        synchronized(lock) {
+            map[url] = StreamRequestHeaders(userAgent = userAgent, headers = headers.toMap())
+        }
+    }
+
+    fun get(url: String): StreamRequestHeaders? {
+        synchronized(lock) {
+            return map[url]
+        }
+    }
+}
+
+/**
+ * Optional skip hook supplied by the active ViewModel before a full multi-track Queue (Task C)
+ * exists, allowing notification/lock-screen Next and Previous buttons to cycle search results.
+ */
+internal object PlaybackSkipBridge {
+    @Volatile
+    var onSkipRequested: ((Int) -> Unit)? = null
+}
+
+internal object TrackMediaMapper {
+    const val EXTRA_MIME_TYPE = "com.grapedjuice.ytmrs.MIME_TYPE"
+    private const val EXTRA_TRACK_ID = "com.grapedjuice.ytmrs.TRACK_ID"
+    private const val EXTRA_ALBUM = "com.grapedjuice.ytmrs.ALBUM"
+    private const val EXTRA_DURATION_SECS = "com.grapedjuice.ytmrs.DURATION_SECS"
+    private const val EXTRA_THUMB_URL = "com.grapedjuice.ytmrs.THUMB_URL"
+    private const val EXTRA_IS_EXPLICIT = "com.grapedjuice.ytmrs.IS_EXPLICIT"
+    private const val EXTRA_IS_VIDEO = "com.grapedjuice.ytmrs.IS_VIDEO"
+
+    fun buildMediaItem(
+        track: TrackItem,
+        streamUrl: String,
+        mimeType: String,
+    ): MediaItem {
+        val metaExtras = bundleOf(
+            EXTRA_TRACK_ID to track.id,
+            EXTRA_ALBUM to track.album,
+            EXTRA_DURATION_SECS to (track.durationSecs?.toInt() ?: -1),
+            EXTRA_THUMB_URL to track.thumbnailUrl,
+            EXTRA_IS_EXPLICIT to track.isExplicit,
+            EXTRA_IS_VIDEO to track.isVideo,
+        )
+        val reqExtras = bundleOf(EXTRA_MIME_TYPE to mimeType)
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artists)
+            .setAlbumTitle(track.album)
+            .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+            .setExtras(metaExtras)
+            .build()
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(android.net.Uri.parse(streamUrl))
+            .setExtras(reqExtras)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(streamUrl)
+            .setMimeType(mimeType)
+            .setMediaMetadata(metadata)
+            .setRequestMetadata(requestMetadata)
+            .build()
+    }
+
+    fun toTrackItem(mediaItem: MediaItem?): TrackItem? {
+        if (mediaItem == null || mediaItem.mediaId.isBlank()) return null
+        val meta = mediaItem.mediaMetadata
+        val extras: Bundle? = meta.extras
+        val durationRaw = extras?.getInt(EXTRA_DURATION_SECS, -1) ?: -1
+        return TrackItem(
+            id = extras?.getString(EXTRA_TRACK_ID) ?: mediaItem.mediaId,
+            title = meta.title?.toString().orEmpty(),
+            artists = meta.artist?.toString().orEmpty(),
+            album = extras?.getString(EXTRA_ALBUM) ?: meta.albumTitle?.toString(),
+            durationSecs = if (durationRaw >= 0) durationRaw.toUInt() else null,
+            thumbnailUrl = extras?.getString(EXTRA_THUMB_URL) ?: meta.artworkUri?.toString(),
+            isExplicit = extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
+            isVideo = extras?.getBoolean(EXTRA_IS_VIDEO, false) ?: false,
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var mediaSession: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(PLAYBACK_CHANNEL_ID)
+            .setChannelName(R.string.playback_channel_name)
+            .build()
+        notificationProvider.setSmallIcon(R.drawable.ic_music_note)
+        setMediaNotificationProvider(notificationProvider)
+
+        val okHttpClient = OkHttpClient.Builder().build()
+        val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        val resolvingDataSourceFactory = ResolvingDataSource.Factory(okHttpDataSourceFactory) { dataSpec ->
+            val resolvedHeaders = StreamHeaderRegistry.get(dataSpec.uri.toString())
+            if (resolvedHeaders == null) {
+                dataSpec
+            } else {
+                val merged = LinkedHashMap<String, String>(dataSpec.httpRequestHeaders)
+                if (resolvedHeaders.userAgent.isNotBlank()) {
+                    merged["User-Agent"] = resolvedHeaders.userAgent
+                }
+                for ((key, value) in resolvedHeaders.headers) {
+                    merged[key] = value
+                }
+                dataSpec.buildUpon().setHttpRequestHeaders(merged).build()
+            }
+        }
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(COMMAND_SEEK_TO_NEXT)
+                    .add(COMMAND_SEEK_TO_PREVIOUS)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return command == COMMAND_SEEK_TO_NEXT ||
+                    command == COMMAND_SEEK_TO_PREVIOUS ||
+                    super.isCommandAvailable(command)
+            }
+
+            override fun seekToNext() {
+                if (super.hasNextMediaItem()) {
+                    super.seekToNext()
+                } else {
+                    PlaybackSkipBridge.onSkipRequested?.invoke(+1)
+                }
+            }
+
+            override fun seekToNextMediaItem() {
+                seekToNext()
+            }
+
+            override fun seekToPrevious() {
+                if (currentPosition > RESTART_THRESHOLD_MS) {
+                    seekTo(0L)
+                } else if (super.hasPreviousMediaItem()) {
+                    super.seekToPrevious()
+                } else {
+                    val skipHandler = PlaybackSkipBridge.onSkipRequested
+                    if (skipHandler != null) {
+                        skipHandler.invoke(-1)
+                    } else {
+                        seekTo(0L)
+                    }
+                }
+            }
+
+            override fun seekToPreviousMediaItem() {
+                seekToPrevious()
+            }
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val callback = object : MediaSession.Callback {
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>,
+            ): ListenableFuture<MutableList<MediaItem>> {
+                val resolved = mediaItems.map { item ->
+                    val uri = item.requestMetadata.mediaUri ?: item.localConfiguration?.uri
+                    val mime = item.requestMetadata.extras?.getString(TrackMediaMapper.EXTRA_MIME_TYPE)
+                        ?: item.localConfiguration?.mimeType
+                    item.buildUpon()
+                        .apply {
+                            if (uri != null) setUri(uri)
+                            if (mime != null) setMimeType(mime)
+                        }
+                        .build()
+                }.toMutableList()
+                return Futures.immediateFuture(resolved)
+            }
+        }
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
+            .setSessionActivity(sessionActivity)
+            .setCallback(callback)
+            .build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null ||
+            !player.playWhenReady ||
+            player.mediaItemCount == 0 ||
+            player.playbackState == Player.STATE_ENDED
+        ) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val PLAYBACK_CHANNEL_ID = "ytm_rs_playback"
+        private const val RESTART_THRESHOLD_MS = 3_000L
+    }
+}

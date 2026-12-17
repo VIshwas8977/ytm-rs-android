@@ -1,13 +1,23 @@
 package com.grapedjuice.ytmrs
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,9 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,16 +53,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +73,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import uniffi.ytm_android_bindings.AccountInfo
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.TrackItem
@@ -87,46 +101,73 @@ data class PlayerUiState(
     val isSigningIn: Boolean = false,
     val showLoginWebView: Boolean = false,
     val showAccountDialog: Boolean = false,
+    val notificationPermissionGranted: Boolean = true,
 )
 
 class MainViewModel(
+    private val application: Application,
     private val dataDir: File,
-    private val player: ExoPlayer,
-    private val okHttpClient: OkHttpClient,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(PlayerUiState())
+    private val _state = MutableStateFlow(
+        PlayerUiState(notificationPermissionGranted = hasNotificationPermission(application))
+    )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private val bridge: YtmBridge by lazy {
         YtmBridge(dataDir.absolutePath)
     }
 
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var connectingDeferred: CompletableDeferred<MediaController>? = null
+
+    private val skipCallback: (Int) -> Unit = { delta ->
+        skipInSearchResults(delta)
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val mc = controller
+            _state.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    durationMs = mc?.duration?.takeIf { d -> d > 0L } ?: it.durationMs,
+                )
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val restored = TrackMediaMapper.toTrackItem(mediaItem)
+            if (restored != null) {
+                _state.update { state ->
+                    if (state.currentTrack?.id == restored.id) state
+                    else state.copy(currentTrack = restored)
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    error = "Playback error: ${error.errorCodeName} (${error.message ?: "unknown"})"
+                )
+            }
+        }
+    }
+
     init {
-        player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _state.update { it.copy(isPlaying = isPlaying) }
-            }
+        PlaybackSkipBridge.onSkipRequested = skipCallback
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                _state.update {
-                    it.copy(
-                        isBuffering = playbackState == Player.STATE_BUFFERING,
-                        durationMs = player.duration.coerceAtLeast(0L)
-                    )
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                _state.update {
-                    it.copy(
-                        isBuffering = false,
-                        isPlaying = false,
-                        error = "Playback error: ${error.errorCodeName} (${error.message ?: "unknown"})"
-                    )
-                }
-            }
-        })
+        viewModelScope.launch(Dispatchers.Main) {
+            runCatching { awaitController() }
+        }
 
         viewModelScope.launch {
             val savedAccount = withContext(Dispatchers.IO) {
@@ -144,16 +185,64 @@ class MainViewModel(
         viewModelScope.launch {
             while (true) {
                 delay(400)
-                if (player.isPlaying || player.playbackState == Player.STATE_READY) {
+                val mc = controller
+                if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
                     _state.update {
                         it.copy(
-                            positionMs = player.currentPosition.coerceAtLeast(0L),
-                            durationMs = player.duration.coerceAtLeast(it.durationMs)
+                            positionMs = mc.currentPosition.coerceAtLeast(0L),
+                            durationMs = mc.duration.coerceAtLeast(it.durationMs),
                         )
                     }
                 }
             }
         }
+    }
+
+    private suspend fun awaitController(): MediaController = withContext(Dispatchers.Main) {
+        controller?.let { existing ->
+            if (existing.isConnected) return@withContext existing
+        }
+        connectingDeferred?.let { pending ->
+            if (!pending.isCompleted) return@withContext pending.await()
+        }
+
+        val deferred = CompletableDeferred<MediaController>()
+        connectingDeferred = deferred
+        val token = SessionToken(application, ComponentName(application, PlaybackService::class.java))
+        val future = MediaController.Builder(application, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                try {
+                    val mc = future.get()
+                    mc.addListener(playerListener)
+                    controller = mc
+                    syncFromController(mc)
+                    deferred.complete(mc)
+                } catch (t: Throwable) {
+                    deferred.completeExceptionally(t)
+                }
+            },
+            ContextCompat.getMainExecutor(application),
+        )
+        deferred.await()
+    }
+
+    private fun syncFromController(mc: MediaController) {
+        val restored = TrackMediaMapper.toTrackItem(mc.currentMediaItem)
+        _state.update {
+            it.copy(
+                currentTrack = restored ?: it.currentTrack,
+                isPlaying = mc.isPlaying,
+                isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+                positionMs = mc.currentPosition.coerceAtLeast(0L),
+                durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs,
+            )
+        }
+    }
+
+    fun setNotificationPermissionGranted(granted: Boolean) {
+        _state.update { it.copy(notificationPermissionGranted = granted) }
     }
 
     fun updateQuery(query: String) {
@@ -275,7 +364,7 @@ class MainViewModel(
                     "ytm-rs",
                     "resolveStream(${track.id}) -> ${resolved.mimeType}, hls=${resolved.isHls}, dur=${resolved.durationMs}ms"
                 )
-                startExoPlayer(resolved)
+                startServicePlayback(track, resolved)
                 val kbps = resolved.bitrateBps?.div(1000uL)
                 _state.update {
                     it.copy(
@@ -299,72 +388,104 @@ class MainViewModel(
         }
     }
 
-    private fun startExoPlayer(resolved: ResolvedStreamInfo) {
-        val dsFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent(resolved.userAgent)
-            .apply {
-                if (resolved.headers.isNotEmpty()) {
-                    setDefaultRequestProperties(resolved.headers)
-                }
-            }
-        val mediaSourceFactory = DefaultMediaSourceFactory(dsFactory)
-        val mediaItem = MediaItem.Builder()
-            .setUri(resolved.url)
-            .setMimeType(resolved.mimeType)
-            .build()
-        player.stop()
-        player.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem))
-        player.prepare()
-        player.playWhenReady = true
-    }
-
-    fun togglePlayPause() {
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            player.play()
+    private suspend fun startServicePlayback(track: TrackItem, resolved: ResolvedStreamInfo) {
+        StreamHeaderRegistry.put(resolved.url, resolved.userAgent, resolved.headers)
+        val mediaItem = TrackMediaMapper.buildMediaItem(track, resolved.url, resolved.mimeType)
+        withContext(Dispatchers.Main) {
+            val mc = awaitController()
+            mc.setMediaItem(mediaItem)
+            mc.prepare()
+            mc.play()
         }
     }
 
+    private fun skipInSearchResults(delta: Int) {
+        val list = _state.value.results
+        if (list.isEmpty()) {
+            controller?.seekTo(0L)
+            return
+        }
+        val currentId = _state.value.currentTrack?.id
+        val idx = list.indexOfFirst { it.id == currentId }
+        val nextIndex = when {
+            idx < 0 -> 0
+            delta > 0 -> (idx + 1) % list.size
+            idx > 0 -> idx - 1
+            else -> null
+        }
+        if (nextIndex == null) {
+            controller?.seekTo(0L)
+        } else {
+            playTrack(list[nextIndex])
+        }
+    }
+
+    fun togglePlayPause() {
+        val mc = controller ?: return
+        if (mc.isPlaying) {
+            mc.pause()
+        } else {
+            mc.play()
+        }
+    }
+
+    fun skipNext() {
+        controller?.seekToNext()
+    }
+
+    fun skipPrevious() {
+        controller?.seekToPrevious()
+    }
+
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs)
+        controller?.seekTo(positionMs)
         _state.update { it.copy(positionMs = positionMs) }
     }
 
     override fun onCleared() {
-        player.release()
+        if (PlaybackSkipBridge.onSkipRequested === skipCallback) {
+            PlaybackSkipBridge.onSkipRequested = null
+        }
+        controller?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controller = null
+        controllerFuture = null
         super.onCleared()
     }
 
     class Factory(
+        private val application: Application,
         private val dataDir: File,
-        private val player: ExoPlayer,
-        private val okHttpClient: OkHttpClient,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(dataDir, player, okHttpClient) as T
+            return MainViewModel(application, dataDir) as T
         }
     }
 }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var viewModel: MainViewModel
+    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val dataDir = File(filesDir, "ytm-rs").apply { mkdirs() }
-        val okHttpClient = OkHttpClient.Builder().build()
-        val player = ExoPlayer.Builder(applicationContext).build()
-        val viewModel = ViewModelProvider(
+        viewModel = ViewModelProvider(
             this,
-            MainViewModel.Factory(dataDir, player, okHttpClient)
+            MainViewModel.Factory(application, dataDir)
         )[MainViewModel::class.java]
 
-        intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
-            viewModel.updateQuery(q)
-            viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
+        notificationPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            viewModel.setNotificationPermissionGranted(granted)
         }
+
+        maybeRequestNotificationPermissionOnLaunch()
+        handleSearchIntent(intent)
 
         setContent {
             val darkColors = darkColorScheme(
@@ -382,15 +503,76 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    YtmScreen(viewModel = viewModel)
+                    YtmScreen(
+                        viewModel = viewModel,
+                        onRequestNotifications = ::requestOrOpenNotificationSettings,
+                    )
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSearchIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.setNotificationPermissionGranted(hasNotificationPermission(this))
+    }
+
+    private fun handleSearchIntent(intent: Intent?) {
+        intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
+            viewModel.updateQuery(q)
+            viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
+        }
+    }
+
+    private fun maybeRequestNotificationPermissionOnLaunch() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (hasNotificationPermission(this)) return
+        val prefs = getSharedPreferences("ytm_rs_prefs", MODE_PRIVATE)
+        if (!prefs.getBoolean("asked_post_notifications", false)) {
+            prefs.edit().putBoolean("asked_post_notifications", true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun requestOrOpenNotificationSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (hasNotificationPermission(this)) {
+            viewModel.setNotificationPermissionGranted(true)
+            return
+        }
+        val prefs = getSharedPreferences("ytm_rs_prefs", MODE_PRIVATE)
+        val askedBefore = prefs.getBoolean("asked_post_notifications", false)
+        if (!askedBefore || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            prefs.edit().putBoolean("asked_post_notifications", true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(settingsIntent)
+        }
+    }
+}
+
+private fun hasNotificationPermission(context: Context): Boolean {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
 }
 
 @Composable
-fun YtmScreen(viewModel: MainViewModel) {
+fun YtmScreen(
+    viewModel: MainViewModel,
+    onRequestNotifications: () -> Unit,
+) {
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -463,6 +645,8 @@ fun YtmScreen(viewModel: MainViewModel) {
                     durationMs = state.durationMs,
                     statusNote = state.statusNote,
                     onTogglePlayPause = viewModel::togglePlayPause,
+                    onPrevious = viewModel::skipPrevious,
+                    onNext = viewModel::skipNext,
                     onSeek = viewModel::seekTo,
                 )
             }
@@ -528,6 +712,37 @@ fun YtmScreen(viewModel: MainViewModel) {
             if (state.isSearching || state.isSigningIn) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (!state.notificationPermissionGranted) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Allow notifications for lock-screen & background playback controls",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRequestNotifications) {
+                            Text("Allow")
+                        }
+                    }
+                }
             }
 
             state.error?.let { err ->
@@ -851,6 +1066,8 @@ private fun MiniPlayerBar(
     durationMs: Long,
     statusNote: String?,
     onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     Surface(
@@ -893,6 +1110,12 @@ private fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                IconButton(onClick = onPrevious) {
+                    Icon(
+                        imageVector = Icons.Default.SkipPrevious,
+                        contentDescription = "Previous",
+                    )
+                }
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier
@@ -907,6 +1130,12 @@ private fun MiniPlayerBar(
                             contentDescription = if (isPlaying) "Pause" else "Play",
                         )
                     }
+                }
+                IconButton(onClick = onNext) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = "Next",
+                    )
                 }
             }
 
