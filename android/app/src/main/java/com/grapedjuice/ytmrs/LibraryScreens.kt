@@ -67,40 +67,6 @@ data class LibrarySectionState<T>(
     val data: T? = null,
 )
 
-@Composable
-fun HomePlaceholderScreen(
-    onGoToSearch: () -> Unit,
-    onGoToLibrary: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Home Feed",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "Personalized YouTube Music shelves will arrive in the next milestone.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = onGoToSearch) { Text("Search") }
-                OutlinedButton(onClick = onGoToLibrary) { Text("Library") }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -812,7 +778,7 @@ private fun CardListRow(card: CardItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
+internal fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .width(132.dp)
@@ -884,7 +850,7 @@ private fun PlayShuffleRow(
 }
 
 @Composable
-private fun LoadMoreFooter(isLoading: Boolean, onLoadMore: () -> Unit) {
+internal fun LoadMoreFooter(isLoading: Boolean, onLoadMore: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -900,7 +866,7 @@ private fun LoadMoreFooter(isLoading: Boolean, onLoadMore: () -> Unit) {
 }
 
 @Composable
-private fun ErrorRetryBox(message: String, onRetry: () -> Unit) {
+internal fun ErrorRetryBox(message: String, onRetry: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()

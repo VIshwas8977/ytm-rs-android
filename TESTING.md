@@ -45,3 +45,15 @@ adb install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 4. From Search or any track `⋮` menu, test **Play next** and **Add to queue**, then open **Up Next** and confirm the track was inserted right after current vs at the end.
 5. Tap **Move up** / **Move down** (`↑`/`↓`) arrows, tap **Remove** (`×`), tap another queued row to jump directly (verifying lazy `ytmrs://track/<id>` stream resolution plays it smoothly), and test **Next** / **Previous** both in the mini-player and notification/lock-screen.
 6. Test **Shuffle** toggle and **Repeat** cycle (**Off → All → One → Off**), plus **Clear upcoming**.
+
+---
+
+## Task D: Home feed
+**Status:** Built (`cargo check -p ytm-rs`, `cargo check -p ytm-core -p ytm-android-bindings`, `cargo-ndk arm64-v8a`, UniFFI Kotlin bindings, and `assembleDebug` succeeded); not yet device-tested on Home UI taps.
+
+**Steps to test on your phone:**
+1. Tap the **Home** bottom navigation tab.
+2. Verify personalized shelves load (e.g. **Quick picks** song rows and horizontal card shelves like **Listen again**, **Mixed for you**, **Recommended albums**, etc.).
+3. Tap one of the filter chips at the top (e.g. Energize / Focus / Workout / Relax) -> verify the shelves update; tap the selected chip again to clear the filter.
+4. Scroll to the bottom of Home and tap **Load more** if shown -> verify additional shelves append cleanly.
+5. Tap a song row (or **Play all** on Quick picks) to play/queue songs, and tap a playlist/album/artist card to open its detail view.

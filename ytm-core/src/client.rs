@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::innertube::Want;
 use crate::lyrics::LyricsSet;
-use crate::model::{ArtistPage, Card, Collection, Target, Track, pick_thumb};
+use crate::model::{ArtistPage, Card, Collection, Shelf, ShelfKind, Target, Track, pick_thumb};
 use crate::webmusic::Session;
 use crate::{i18n, innertube, jsc, lyrics, proxy, quality, stream, webmusic, ytm, ytmapi};
 
@@ -166,6 +166,29 @@ impl From<Option<ytm::SongRating>> for TrackRating {
             None => Self::Unknown,
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HomeChip {
+    pub title: String,
+    pub params: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HomeShelf {
+    pub title: String,
+    pub strapline: Option<String>,
+    pub is_songs: bool,
+    pub cards: Vec<CardResult>,
+    pub songs: Vec<TrackResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HomeFeedPage {
+    pub chips: Vec<HomeChip>,
+    pub shelves: Vec<HomeShelf>,
+    pub continuation: Option<String>,
 }
 
 pub const LIKED_MUSIC_PLAYLIST_ID: &str = "LM";
@@ -486,6 +509,53 @@ impl YtmClient {
     pub async fn set_subscribed(&self, channel_id: &str, subscribed: bool) -> anyhow::Result<()> {
         self.require_signed_in()?;
         ytm::set_subscribed(&self.api, channel_id, subscribed).await
+    }
+
+    pub async fn home(&self, params: Option<&str>) -> anyhow::Result<HomeFeedPage> {
+        let auth = self.is_signed_in();
+        let page = ytm::home(&self.api, params, auth, false).await?;
+        Ok(home_feed_page_from(page))
+    }
+
+    pub async fn home_more(&self, token: &str) -> anyhow::Result<HomeFeedPage> {
+        let auth = self.is_signed_in();
+        let page = ytm::home_more(&self.api, token, auth, false).await?;
+        Ok(home_feed_page_from(page))
+    }
+}
+
+fn home_feed_page_from(page: ytm::HomePage) -> HomeFeedPage {
+    HomeFeedPage {
+        chips: page
+            .chips
+            .into_iter()
+            .map(|c| HomeChip {
+                title: c.title,
+                params: c.params,
+                selected: c.selected,
+            })
+            .collect(),
+        shelves: page.shelves.into_iter().map(home_shelf_from).collect(),
+        continuation: page.continuation,
+    }
+}
+
+fn home_shelf_from(s: Shelf) -> HomeShelf {
+    match s.kind {
+        ShelfKind::Cards(cards) => HomeShelf {
+            title: s.title,
+            strapline: s.strapline,
+            is_songs: false,
+            cards: cards.iter().map(CardResult::from_card).collect(),
+            songs: Vec::new(),
+        },
+        ShelfKind::Songs { tracks, .. } => HomeShelf {
+            title: s.title,
+            strapline: s.strapline,
+            is_songs: true,
+            cards: Vec::new(),
+            songs: tracks.iter().map(TrackResult::from_track).collect(),
+        },
     }
 }
 

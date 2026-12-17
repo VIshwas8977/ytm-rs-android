@@ -214,6 +214,57 @@ pub enum TrackRatingValue {
     Unknown,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HomeChipItem {
+    pub title: String,
+    pub params: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HomeShelfItem {
+    pub title: String,
+    pub strapline: Option<String>,
+    pub is_songs: bool,
+    pub cards: Vec<CardItem>,
+    pub songs: Vec<TrackItem>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HomeFeedInfo {
+    pub chips: Vec<HomeChipItem>,
+    pub shelves: Vec<HomeShelfItem>,
+    pub continuation: Option<String>,
+}
+
+impl From<ytm_core::client::HomeFeedPage> for HomeFeedInfo {
+    fn from(p: ytm_core::client::HomeFeedPage) -> Self {
+        Self {
+            chips: p
+                .chips
+                .into_iter()
+                .map(|c| HomeChipItem {
+                    title: c.title,
+                    params: c.params,
+                    selected: c.selected,
+                })
+                .collect(),
+            shelves: p
+                .shelves
+                .into_iter()
+                .map(|s| HomeShelfItem {
+                    title: s.title,
+                    strapline: s.strapline,
+                    is_songs: s.is_songs,
+                    cards: s.cards.into_iter().map(Into::into).collect(),
+                    songs: s.songs.into_iter().map(Into::into).collect(),
+                })
+                .collect(),
+            continuation: p.continuation,
+        }
+    }
+}
+
 impl From<ytm_core::client::TrackRating> for TrackRatingValue {
     fn from(r: ytm_core::client::TrackRating) -> Self {
         match r {
@@ -440,5 +491,15 @@ impl YtmBridge {
         self.rt
             .block_on(self.client.set_subscribed(&channel_id, subscribed))?;
         Ok(())
+    }
+
+    pub fn home_feed(&self, params: Option<String>) -> Result<HomeFeedInfo, YtmError> {
+        let feed = self.rt.block_on(self.client.home(params.as_deref()))?;
+        Ok(feed.into())
+    }
+
+    pub fn home_more(&self, continuation: String) -> Result<HomeFeedInfo, YtmError> {
+        let feed = self.rt.block_on(self.client.home_more(&continuation))?;
+        Ok(feed.into())
     }
 }

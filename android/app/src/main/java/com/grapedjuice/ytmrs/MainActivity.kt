@@ -83,6 +83,7 @@ import uniffi.ytm_android_bindings.CardItem
 import uniffi.ytm_android_bindings.CardKind
 import uniffi.ytm_android_bindings.CollectionDetailInfo
 import uniffi.ytm_android_bindings.CollectionTrackItem
+import uniffi.ytm_android_bindings.HomeChipItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.TrackItem
 import uniffi.ytm_android_bindings.TrackRatingValue
@@ -133,6 +134,7 @@ data class PlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val shuffleEnabled: Boolean = false,
     val showQueueSheet: Boolean = false,
+    val homeState: HomeUiState = HomeUiState(),
 )
 
 class MainViewModel(
@@ -350,8 +352,12 @@ class MainViewModel(
                     it.copy(
                         isSigningIn = false,
                         account = account,
-                        statusNote = "Signed in${account.name?.let { n -> " as $n" } ?: ""}"
+                        statusNote = "Signed in${account.name?.let { n -> " as $n" } ?: ""}",
+                        homeState = HomeUiState(),
                     )
+                }
+                if (_state.value.currentTab == AppTab.HOME) {
+                    ensureHomeLoaded(force = true, params = null)
                 }
             } catch (e: Throwable) {
                 android.util.Log.e("ytm-rs", "sign-in failed", e)
@@ -383,7 +389,11 @@ class MainViewModel(
                     artistsState = LibrarySectionState(),
                     detailStack = emptyList(),
                     currentTrackRating = TrackRatingValue.UNKNOWN,
+                    homeState = HomeUiState(),
                 )
+            }
+            if (_state.value.currentTab == AppTab.HOME) {
+                ensureHomeLoaded(force = true, params = null)
             }
         }
     }
@@ -392,6 +402,90 @@ class MainViewModel(
         _state.update { it.copy(currentTab = tab, detailStack = emptyList(), detailError = null) }
         if (tab == AppTab.LIBRARY && _state.value.account != null) {
             ensureLibraryTabLoaded(_state.value.libraryTab, force = false)
+        } else if (tab == AppTab.HOME) {
+            ensureHomeLoaded(force = false)
+        }
+    }
+
+    private fun ensureHomeLoaded(force: Boolean, params: String? = _state.value.homeState.selectedParams) {
+        val cur = _state.value.homeState
+        if (!force && (cur.isLoading || cur.loaded)) return
+        _state.update {
+            it.copy(
+                homeState = cur.copy(
+                    isLoading = true,
+                    error = null,
+                    selectedParams = params,
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.homeFeed(params) } }
+                .onSuccess { feed ->
+                    _state.update {
+                        it.copy(
+                            homeState = HomeUiState(
+                                isLoading = false,
+                                loaded = true,
+                                selectedParams = params,
+                                chips = feed.chips,
+                                shelves = feed.shelves,
+                                continuation = feed.continuation,
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            homeState = it.homeState.copy(
+                                isLoading = false,
+                                error = err.message ?: err.javaClass.simpleName,
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refreshHome() {
+        ensureHomeLoaded(force = true, params = _state.value.homeState.selectedParams)
+    }
+
+    fun selectHomeChip(chip: HomeChipItem) {
+        val nextParams = if (chip.selected) null else chip.params
+        ensureHomeLoaded(force = true, params = nextParams)
+    }
+
+    fun loadMoreHome() {
+        val cur = _state.value.homeState
+        val token = cur.continuation ?: return
+        if (cur.isLoadingMore || cur.isLoading) return
+        _state.update { it.copy(homeState = cur.copy(isLoadingMore = true, error = null)) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.homeMore(token) } }
+                .onSuccess { page ->
+                    _state.update { state ->
+                        val existing = state.homeState
+                        state.copy(
+                            homeState = existing.copy(
+                                isLoadingMore = false,
+                                shelves = existing.shelves + page.shelves,
+                                continuation = page.continuation,
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            homeState = it.homeState.copy(
+                                isLoadingMore = false,
+                                error = err.message ?: err.javaClass.simpleName,
+                            )
+                        )
+                    }
+                }
         }
     }
 
@@ -1720,9 +1814,18 @@ fun YtmScreen(
                         }
                     }
 
-                    AppTab.HOME -> HomePlaceholderScreen(
-                        onGoToSearch = { viewModel.selectTab(AppTab.SEARCH) },
-                        onGoToLibrary = { viewModel.selectTab(AppTab.LIBRARY) },
+                    AppTab.HOME -> HomeScreen(
+                        state = state.homeState,
+                        currentTrackId = state.currentTrack?.id,
+                        onSelectChip = viewModel::selectHomeChip,
+                        onRefresh = viewModel::refreshHome,
+                        onLoadMore = viewModel::loadMoreHome,
+                        onOpenCard = viewModel::openCard,
+                        onPlayTracks = { tracks, idx -> viewModel.playTrackList(tracks, idx) },
+                        onPlayNext = viewModel::playNext,
+                        onAddToQueue = viewModel::addToQueue,
+                        onAddToPlaylist = viewModel::openAddToPlaylist,
+                        onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
                     )
 
                     AppTab.LIBRARY -> LibraryScreen(

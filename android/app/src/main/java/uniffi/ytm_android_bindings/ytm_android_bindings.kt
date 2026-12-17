@@ -764,6 +764,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -794,6 +798,10 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_delete_playlist(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_dislike_track(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_edit_playlist(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_feed(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_more(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_is_signed_in(
 ): Short
@@ -900,6 +908,10 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_dislike_track(`ptr`: Pointer
 ): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_edit_playlist(`ptr`: Pointer,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`privacy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_home_feed(`ptr`: Pointer,`params`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_home_more(`ptr`: Pointer,`continuation`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_is_signed_in(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_liked_songs(`ptr`: Pointer,`limit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1080,6 +1092,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_edit_playlist() != 44388.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_feed() != 54972.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_more() != 40699.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_is_signed_in() != 17616.toShort()) {
@@ -1519,6 +1537,10 @@ public interface YtmBridgeInterface {
     
     fun `editPlaylist`(`id`: kotlin.String, `title`: kotlin.String, `description`: kotlin.String, `privacy`: kotlin.String?)
     
+    fun `homeFeed`(`params`: kotlin.String?): HomeFeedInfo
+    
+    fun `homeMore`(`continuation`: kotlin.String): HomeFeedInfo
+    
     fun `isSignedIn`(): kotlin.Boolean
     
     fun `likedSongs`(`limit`: kotlin.UInt?): CollectionDetailInfo
@@ -1742,6 +1764,32 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
 }
     }
     
+    
+
+    
+    @Throws(YtmException::class)override fun `homeFeed`(`params`: kotlin.String?): HomeFeedInfo {
+            return FfiConverterTypeHomeFeedInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_home_feed(
+        it, FfiConverterOptionalString.lower(`params`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(YtmException::class)override fun `homeMore`(`continuation`: kotlin.String): HomeFeedInfo {
+            return FfiConverterTypeHomeFeedInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_home_more(
+        it, FfiConverterString.lower(`continuation`),_status)
+}
+    }
+    )
+    }
     
 
     override fun `isSignedIn`(): kotlin.Boolean {
@@ -2287,6 +2335,122 @@ public object FfiConverterTypeCollectionTrackItem: FfiConverterRustBuffer<Collec
 
 
 
+data class HomeChipItem (
+    var `title`: kotlin.String, 
+    var `params`: kotlin.String?, 
+    var `selected`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHomeChipItem: FfiConverterRustBuffer<HomeChipItem> {
+    override fun read(buf: ByteBuffer): HomeChipItem {
+        return HomeChipItem(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HomeChipItem) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`params`) +
+            FfiConverterBoolean.allocationSize(value.`selected`)
+    )
+
+    override fun write(value: HomeChipItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`params`, buf)
+            FfiConverterBoolean.write(value.`selected`, buf)
+    }
+}
+
+
+
+data class HomeFeedInfo (
+    var `chips`: List<HomeChipItem>, 
+    var `shelves`: List<HomeShelfItem>, 
+    var `continuation`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHomeFeedInfo: FfiConverterRustBuffer<HomeFeedInfo> {
+    override fun read(buf: ByteBuffer): HomeFeedInfo {
+        return HomeFeedInfo(
+            FfiConverterSequenceTypeHomeChipItem.read(buf),
+            FfiConverterSequenceTypeHomeShelfItem.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HomeFeedInfo) = (
+            FfiConverterSequenceTypeHomeChipItem.allocationSize(value.`chips`) +
+            FfiConverterSequenceTypeHomeShelfItem.allocationSize(value.`shelves`) +
+            FfiConverterOptionalString.allocationSize(value.`continuation`)
+    )
+
+    override fun write(value: HomeFeedInfo, buf: ByteBuffer) {
+            FfiConverterSequenceTypeHomeChipItem.write(value.`chips`, buf)
+            FfiConverterSequenceTypeHomeShelfItem.write(value.`shelves`, buf)
+            FfiConverterOptionalString.write(value.`continuation`, buf)
+    }
+}
+
+
+
+data class HomeShelfItem (
+    var `title`: kotlin.String, 
+    var `strapline`: kotlin.String?, 
+    var `isSongs`: kotlin.Boolean, 
+    var `cards`: List<CardItem>, 
+    var `songs`: List<TrackItem>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHomeShelfItem: FfiConverterRustBuffer<HomeShelfItem> {
+    override fun read(buf: ByteBuffer): HomeShelfItem {
+        return HomeShelfItem(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+            FfiConverterSequenceTypeTrackItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HomeShelfItem) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`strapline`) +
+            FfiConverterBoolean.allocationSize(value.`isSongs`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`cards`) +
+            FfiConverterSequenceTypeTrackItem.allocationSize(value.`songs`)
+    )
+
+    override fun write(value: HomeShelfItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`strapline`, buf)
+            FfiConverterBoolean.write(value.`isSongs`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`cards`, buf)
+            FfiConverterSequenceTypeTrackItem.write(value.`songs`, buf)
+    }
+}
+
+
+
 data class PlaylistPageInfo (
     var `tracks`: List<CollectionTrackItem>, 
     var `continuation`: kotlin.String?
@@ -2820,6 +2984,62 @@ public object FfiConverterSequenceTypeCollectionTrackItem: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeCollectionTrackItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeHomeChipItem: FfiConverterRustBuffer<List<HomeChipItem>> {
+    override fun read(buf: ByteBuffer): List<HomeChipItem> {
+        val len = buf.getInt()
+        return List<HomeChipItem>(len) {
+            FfiConverterTypeHomeChipItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<HomeChipItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeHomeChipItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<HomeChipItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeHomeChipItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeHomeShelfItem: FfiConverterRustBuffer<List<HomeShelfItem>> {
+    override fun read(buf: ByteBuffer): List<HomeShelfItem> {
+        val len = buf.getInt()
+        return List<HomeShelfItem>(len) {
+            FfiConverterTypeHomeShelfItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<HomeShelfItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeHomeShelfItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<HomeShelfItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeHomeShelfItem.write(it, buf)
         }
     }
 }
