@@ -126,13 +126,14 @@ class MainViewModel(
         _state.update { it.copy(query = query) }
     }
 
-    fun search() {
+    fun search(autoplayFirst: Boolean = false) {
         val q = _state.value.query.trim()
         if (q.isEmpty()) return
         viewModelScope.launch {
             _state.update { it.copy(isSearching = true, error = null) }
             try {
                 val items = withContext(Dispatchers.IO) { bridge.search(q) }
+                android.util.Log.i("ytm-rs", "search($q) -> ${items.size} tracks")
                 _state.update {
                     it.copy(
                         isSearching = false,
@@ -140,7 +141,11 @@ class MainViewModel(
                         statusNote = if (items.isEmpty()) "No songs found for \"$q\"" else null
                     )
                 }
+                if (autoplayFirst && items.isNotEmpty()) {
+                    playTrack(items.first())
+                }
             } catch (e: Throwable) {
+                android.util.Log.e("ytm-rs", "search failed", e)
                 _state.update {
                     it.copy(
                         isSearching = false,
@@ -165,6 +170,7 @@ class MainViewModel(
                 val resolved: ResolvedStreamInfo = withContext(Dispatchers.IO) {
                     bridge.resolveStream(track.id)
                 }
+                android.util.Log.i("ytm-rs", "resolveStream(${track.id}) -> ${resolved.mimeType}, hls=${resolved.isHls}, dur=${resolved.durationMs}ms")
                 startExoPlayer(resolved)
                 val kbps = resolved.bitrateBps?.div(1000uL)
                 _state.update {
@@ -250,6 +256,11 @@ class MainActivity : ComponentActivity() {
             this,
             MainViewModel.Factory(dataDir, player, okHttpClient)
         )[MainViewModel::class.java]
+
+        intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
+            viewModel.updateQuery(q)
+            viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
+        }
 
         setContent {
             val darkColors = darkColorScheme(
