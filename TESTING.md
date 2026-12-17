@@ -91,3 +91,19 @@ adb install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 3. **Song mixes / Quick picks**: horizontal swipeable 4-row track columns with formatted play counts (`453M plays`) and `⋮` menus.
 4. **Bottom navigation**: reordered to **Home | Search | Library**, with translucent glass pills for Library sub-tabs and a rounded search bar.
 5. **Slim Mini-Player + Expanded Now Playing**: top `2.dp` red progress hairline, Prev / Play-Pause / Next, and tapping the mini-player expands the full-screen **Now Playing** overlay with big artwork, seek slider, big white circle Play/Pause, Shuffle/Repeat, Like, Add to playlist, **Up next**, and **Lyrics** triggers.
+
+---
+
+## Privacy Hardening & Settings Page (YouTube Music + Apple Music)
+**Status:** Built (`cargo check -p ytm-rs`, `cargo check -p ytm-core -p ytm-android-bindings`, `cargo-ndk arm64-v8a`, UniFFI bindings, and `assembleDebug` passed).
+
+**Privacy guarantees verified in code:**
+- `android:allowBackup="false"` in `AndroidManifest.xml` (no Google Auto Backup of local cookies/caches).
+- Zero analytics, crashlytics, ad, or telemetry SDKs; `ytm::report_watchtime` is unused; search queries and video IDs removed from `logcat` info logs.
+- **Private listening (Incognito)** disables sending account cookies on search, Home, and stream resolution; **External synced lyrics** toggle restricts lyrics solely to YouTube Music when off.
+
+**Steps to test on your phone:**
+1. Tap the **Settings** gear icon in the top bar (next to Search / your avatar).
+2. Verify the **Privacy & Telemetry** card: toggle **Private listening (Incognito)**, **External synced lyrics**, and **Clear local caches**.
+3. Under **Audio & Playback**, toggle **Sound Check** (Apple Music loudness balancing), switch **Audio codec preference** (`Auto` / `Opus` / `AAC`), test **Skip silence**, **Playback speed** (`0.75x` – `1.5x`), and **Show music videos on Home**.
+4. Under **Lyrics & Appearance**, toggle **Lyrics focus blur**, **Word-by-word karaoke sync**, **Lyrics text size**, and **Pure AMOLED black canvas**, then open **Lyrics** on a playing track to preview live.

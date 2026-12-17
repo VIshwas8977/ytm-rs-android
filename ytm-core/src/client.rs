@@ -233,6 +233,42 @@ pub struct TrackLyrics {
     pub incomplete: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioPreference {
+    Auto,
+    Aac,
+    Opus,
+}
+
+impl AudioPreference {
+    fn to_want(self) -> Want {
+        match self {
+            Self::Auto => Want::Play,
+            Self::Aac => Want::Aac,
+            Self::Opus => Want::Opus,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClientSettings {
+    pub private_mode: bool,
+    pub external_lyrics: bool,
+    pub audio_preference: AudioPreference,
+    pub include_videos: bool,
+}
+
+impl Default for ClientSettings {
+    fn default() -> Self {
+        Self {
+            private_mode: false,
+            external_lyrics: true,
+            audio_preference: AudioPreference::Auto,
+            include_videos: false,
+        }
+    }
+}
+
 pub const LIKED_MUSIC_PLAYLIST_ID: &str = "LM";
 
 pub struct YtmClient {
@@ -241,6 +277,7 @@ pub struct YtmClient {
     jsc: Arc<jsc::Solver>,
     lyrics: Arc<lyrics::Client>,
     premium: Mutex<Option<bool>>,
+    settings: std::sync::RwLock<ClientSettings>,
 }
 
 impl YtmClient {
@@ -252,7 +289,34 @@ impl YtmClient {
         let api = Arc::new(ytmapi::Api::new(&data_dir));
         let jsc = Arc::new(jsc::Solver::new(&data_dir));
         let lyrics = Arc::new(lyrics::Client::new(proxy::http(), &data_dir));
-        Self { data_dir, api, jsc, lyrics, premium: Mutex::new(None) }
+        Self {
+            data_dir,
+            api,
+            jsc,
+            lyrics,
+            premium: Mutex::new(None),
+            settings: std::sync::RwLock::new(ClientSettings::default()),
+        }
+    }
+
+    pub fn update_settings(&self, settings: ClientSettings) {
+        if let Ok(mut slot) = self.settings.write() {
+            *slot = settings;
+        }
+    }
+
+    pub fn current_settings(&self) -> ClientSettings {
+        self.settings.read().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn clear_caches(&self) {
+        for sub in ["lyrics_cache", "lyrics_custom"] {
+            let dir = self.data_dir.join(sub);
+            if dir.exists() {
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::create_dir_all(&dir);
+            }
+        }
     }
 
     fn http(&self) -> reqwest::Client {
@@ -324,7 +388,8 @@ impl YtmClient {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let auth = self.api.account().is_some();
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.api.account().is_some();
         let tracks = ytm::search_songs(&self.api, query, auth).await?;
         Ok(tracks.iter().map(TrackResult::from_track).collect())
     }
@@ -348,10 +413,13 @@ impl YtmClient {
 
     pub async fn resolve_stream(&self, video_id: &str) -> anyhow::Result<ResolvedAudioStream> {
         let http = self.http();
-        if let Some(session) = self.api.account()
+        let settings = self.current_settings();
+        let want = settings.audio_preference.to_want();
+        if !settings.private_mode
+            && let Some(session) = self.api.account()
             && self.is_premium(&session).await
         {
-            match session.audio_stream(&http, &self.jsc, video_id, Want::Play).await {
+            match session.audio_stream(&http, &self.jsc, video_id, want).await {
                 Ok(webmusic::Audio::YouTube(s)) => {
                     return Ok(from_innertube_stream(s, webmusic::UA));
                 }
@@ -382,13 +450,13 @@ impl YtmClient {
         }
 
         let vd = self.api.visitor_data(false).await?;
-        let first = innertube::audio_stream(&http, video_id, &vd, Want::Play).await;
+        let first = innertube::audio_stream(&http, video_id, &vd, want).await;
         let stream = match first {
             Ok(s) => s,
             Err(e) => {
                 log::info!("visionOS player failed for {video_id} ({e:#}); retrying with fresh visitor data");
                 let fresh_vd = self.api.visitor_data(true).await?;
-                match innertube::audio_stream(&http, video_id, &fresh_vd, Want::Play).await {
+                match innertube::audio_stream(&http, video_id, &fresh_vd, want).await {
                     Ok(s) => s,
                     Err(e2) => {
                         log::info!("visionOS retry failed for {video_id} ({e2:#}); trying iOS Producer");
@@ -433,6 +501,32 @@ impl YtmClient {
         album: Option<&str>,
         duration_secs: Option<u32>,
     ) -> anyhow::Result<TrackLyrics> {
+        if !self.current_settings().external_lyrics {
+            let plain = ytm::lyrics(&self.api, video_id).await?;
+            let sources = plain
+                .into_iter()
+                .map(|raw| LyricsSource {
+                    provider: "YouTube Music".to_owned(),
+                    sync: LyricsSyncMode::None,
+                    songwriters: Vec::new(),
+                    lines: raw
+                        .lines()
+                        .map(|text| LyricsLine {
+                            start_ms: 0,
+                            dur_ms: 0,
+                            text: text.to_owned(),
+                            instrumental: false,
+                            parts: Vec::new(),
+                        })
+                        .collect(),
+                })
+                .filter(|s| !s.lines.is_empty())
+                .collect();
+            return Ok(TrackLyrics {
+                sources,
+                incomplete: false,
+            });
+        }
         let set = self
             .get_lyrics(video_id, title, artist, album, duration_secs)
             .await?;
@@ -604,14 +698,16 @@ impl YtmClient {
     }
 
     pub async fn home(&self, params: Option<&str>) -> anyhow::Result<HomeFeedPage> {
-        let auth = self.is_signed_in();
-        let page = ytm::home(&self.api, params, auth, false).await?;
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.is_signed_in();
+        let page = ytm::home(&self.api, params, auth, settings.include_videos).await?;
         Ok(home_feed_page_from(page))
     }
 
     pub async fn home_more(&self, token: &str) -> anyhow::Result<HomeFeedPage> {
-        let auth = self.is_signed_in();
-        let page = ytm::home_more(&self.api, token, auth, false).await?;
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.is_signed_in();
+        let page = ytm::home_more(&self.api, token, auth, settings.include_videos).await?;
         Ok(home_feed_page_from(page))
     }
 }

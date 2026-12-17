@@ -1,0 +1,391 @@
+package com.grapedjuice.ytmrs
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.ytm_android_bindings.AccountInfo
+import uniffi.ytm_android_bindings.AudioPreferenceValue
+
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    account: AccountInfo?,
+    onBack: () -> Unit,
+    onUpdateSettings: (AppSettings) -> Unit,
+    onClearCaches: () -> Unit,
+    onSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = YtmPalette.TextPrimary,
+                )
+            }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = YtmPalette.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "privacy_card") {
+                SettingsSectionCard(title = "Privacy & Telemetry") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0E2B22))
+                            .border(1.dp, Color(0xFF1F5B48), RoundedCornerShape(10.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFF69F0AE),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Zero Telemetry Active",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFDCFFE9),
+                            )
+                            Text(
+                                text = "No analytics SDKs, no watchtime pings, no crash trackers, and cloud backup is disabled.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA7DFC6),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    SettingsSwitchRow(
+                        title = "Private listening (Incognito)",
+                        subtitle = "Search, browse Home, and stream without sending Google account cookies.",
+                        checked = settings.privateMode,
+                        onCheckedChange = { onUpdateSettings(settings.copy(privateMode = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "External synced lyrics",
+                        subtitle = "Use Better Lyrics, Unison, and LRCLib. Turn off to request YouTube Music lyrics only.",
+                        checked = settings.externalLyrics,
+                        onCheckedChange = { onUpdateSettings(settings.copy(externalLyrics = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onClearCaches)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CleaningServices,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Clear local caches",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = "Remove cached lyrics, stream URLs, and album artwork from this device.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "playback_card") {
+                SettingsSectionCard(title = "Audio & Playback (YTM + Apple Music)") {
+                    SettingsSwitchRow(
+                        title = "Sound Check",
+                        subtitle = "Apple Music-style loudness normalization across songs.",
+                        checked = settings.soundCheckEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(soundCheckEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Text(
+                            text = "Audio codec preference",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = "Choose YouTube Music stream format priority.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val prefs = listOf(
+                                AudioPreferenceValue.AUTO to "Auto",
+                                AudioPreferenceValue.OPUS to "Opus",
+                                AudioPreferenceValue.AAC to "AAC",
+                            )
+                            prefs.forEach { (value, label) ->
+                                GlassFilterChip(
+                                    text = label,
+                                    selected = settings.audioPreference == value,
+                                    onClick = { onUpdateSettings(settings.copy(audioPreference = value)) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Skip silence",
+                        subtitle = "Trim silent sections automatically during playback.",
+                        checked = settings.skipSilenceEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(skipSilenceEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Text(
+                            text = "Playback speed",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.75f, 1.0f, 1.1f, 1.25f, 1.5f).forEach { speed ->
+                                val label = if (speed == 1.0f) "1x" else "${speed}x"
+                                GlassFilterChip(
+                                    text = label,
+                                    selected = settings.playbackSpeed == speed,
+                                    onClick = { onUpdateSettings(settings.copy(playbackSpeed = speed)) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Show music videos on Home",
+                        subtitle = "Include music video shelves on the YouTube Music Home feed.",
+                        checked = settings.includeVideos,
+                        onCheckedChange = { onUpdateSettings(settings.copy(includeVideos = it)) },
+                    )
+                }
+            }
+
+            item(key = "lyrics_appearance_card") {
+                SettingsSectionCard(title = "Lyrics & Appearance (Apple Music)") {
+                    SettingsSwitchRow(
+                        title = "Lyrics focus blur",
+                        subtitle = "Softly blur distant lines while following active lyrics (Android 12+).",
+                        checked = settings.lyricsBlurEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(lyricsBlurEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Word-by-word karaoke sync",
+                        subtitle = "Animate syllable/word glow smoothly when word-timed lyrics exist.",
+                        checked = settings.karaokeWordSyncEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(karaokeWordSyncEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Text(
+                            text = "Lyrics text size",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LyricsSizeOption.entries.forEach { size ->
+                                GlassFilterChip(
+                                    text = size.label,
+                                    selected = settings.lyricsSize == size,
+                                    onClick = { onUpdateSettings(settings.copy(lyricsSize = size)) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Pure AMOLED black canvas",
+                        subtitle = "Use #000000 pure black instead of the teal atmospheric backdrop.",
+                        checked = settings.amoledBlack,
+                        onCheckedChange = { onUpdateSettings(settings.copy(amoledBlack = it)) },
+                    )
+                }
+            }
+
+            item(key = "account_about_card") {
+                SettingsSectionCard(title = "Account & About") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = account?.name ?: "Signed out",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = when {
+                                    account == null -> "Sign in for playlists, liked songs, and Premium streams."
+                                    account.isPremium -> "YouTube Music Premium active locally"
+                                    else -> "Google session stored locally only"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                        if (account == null) {
+                            FilledTonalButton(onClick = onSignInClick) { Text("Sign in") }
+                        } else {
+                            TextButton(onClick = onSignOutClick) {
+                                Text("Sign out", color = YtmPalette.CoralAccent)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Text(
+                        text = "ytm-rs Android (GPL-3.0-only) · Port of grapedjuice/ytm-rs",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+
+            item(key = "settings_bottom_spacer") {
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(YtmPalette.Surface.copy(alpha = 0.92f))
+            .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = title.uppercase(),
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            fontWeight = FontWeight.Bold,
+            color = YtmPalette.TextSecondary,
+        )
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = YtmPalette.TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = YtmPalette.TextSecondary,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = YtmPalette.CanvasBase,
+                checkedTrackColor = Color.White,
+                uncheckedThumbColor = YtmPalette.TextSecondary,
+                uncheckedTrackColor = YtmPalette.GlassChip,
+            ),
+        )
+    }
+}

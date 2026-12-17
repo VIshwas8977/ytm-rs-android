@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
@@ -76,6 +77,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
+import coil.imageLoader
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -146,6 +148,8 @@ data class PlayerUiState(
     val homeState: HomeUiState = HomeUiState(),
     val showLyricsSheet: Boolean = false,
     val lyricsState: LyricsUiState = LyricsUiState(),
+    val settings: AppSettings = AppSettings(),
+    val showSettings: Boolean = false,
 )
 
 class MainViewModel(
@@ -153,13 +157,21 @@ class MainViewModel(
     private val dataDir: File,
 ) : ViewModel() {
 
+    private val settingsStore = AppSettingsStore(application)
+    private val initialSettings = settingsStore.load()
+
     private val _state = MutableStateFlow(
-        PlayerUiState(notificationPermissionGranted = hasNotificationPermission(application))
+        PlayerUiState(
+            notificationPermissionGranted = hasNotificationPermission(application),
+            settings = initialSettings,
+        )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private val bridge: YtmBridge by lazy {
-        AppBridge.get(application)
+        AppBridge.get(application).also {
+            it.applySettings(initialSettings.toClientSettingsInput())
+        }
     }
 
     private var controller: MediaController? = null
@@ -214,6 +226,7 @@ class MainViewModel(
     }
 
     init {
+        PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
 
         viewModelScope.launch(Dispatchers.Main) {
@@ -414,7 +427,14 @@ class MainViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        _state.update { it.copy(currentTab = tab, detailStack = emptyList(), detailError = null) }
+        _state.update {
+            it.copy(
+                currentTab = tab,
+                showSettings = false,
+                detailStack = emptyList(),
+                detailError = null,
+            )
+        }
         if (tab == AppTab.LIBRARY && _state.value.account != null) {
             ensureLibraryTabLoaded(_state.value.libraryTab, force = false)
         } else if (tab == AppTab.HOME) {
@@ -1167,6 +1187,61 @@ class MainViewModel(
         _state.update { it.copy(showNowPlaying = false) }
     }
 
+    fun openSettings() {
+        _state.update { it.copy(showSettings = true, showAccountDialog = false) }
+    }
+
+    fun dismissSettings() {
+        _state.update { it.copy(showSettings = false) }
+    }
+
+    fun updateSettings(newSettings: AppSettings) {
+        val old = _state.value.settings
+        settingsStore.save(newSettings)
+        _state.update { it.copy(settings = newSettings) }
+        PlaybackSettingsBus.publish(newSettings)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                bridge.applySettings(newSettings.toClientSettingsInput())
+            }
+            if (old.audioPreference != newSettings.audioPreference || old.privateMode != newSettings.privateMode) {
+                ResolvedStreamCache.clear()
+                StreamHeaderRegistry.clear()
+            }
+            if (old.externalLyrics != newSettings.externalLyrics) {
+                _state.update { it.copy(lyricsState = LyricsUiState()) }
+            }
+            if (old.includeVideos != newSettings.includeVideos || old.privateMode != newSettings.privateMode) {
+                _state.update { it.copy(homeState = it.homeState.copy(loaded = false)) }
+                if (_state.value.currentTab == AppTab.HOME) {
+                    ensureHomeLoaded(force = true, params = _state.value.homeState.selectedParams)
+                }
+            }
+        }
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun clearAllCaches() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                bridge.clearCaches()
+                ResolvedStreamCache.clear()
+                StreamHeaderRegistry.clear()
+                runCatching {
+                    val loader = application.imageLoader
+                    loader.memoryCache?.clear()
+                    loader.diskCache?.clear()
+                }
+            }
+            _state.update {
+                it.copy(
+                    lyricsState = LyricsUiState(),
+                    statusNote = "Local caches cleared",
+                )
+            }
+        }
+    }
+
     fun retryLyrics() {
         val track = _state.value.currentTrack ?: return
         loadLyricsForTrack(track, force = true)
@@ -1280,7 +1355,7 @@ class MainViewModel(
             _state.update { it.copy(isSearching = true, error = null) }
             try {
                 val items = withContext(Dispatchers.IO) { bridge.search(q) }
-                android.util.Log.i("ytm-rs", "search($q) -> ${items.size} tracks")
+                android.util.Log.i("ytm-rs", "search -> ${items.size} tracks")
                 _state.update {
                     it.copy(
                         isSearching = false,
@@ -1329,7 +1404,7 @@ class MainViewModel(
                 }
                 android.util.Log.i(
                     "ytm-rs",
-                    "resolveStream(${track.id}) -> ${resolved.mimeType}, hls=${resolved.isHls}, dur=${resolved.durationMs}ms"
+                    "resolveStream -> ${resolved.mimeType}, hls=${resolved.isHls}, dur=${resolved.durationMs}ms"
                 )
                 startServicePlayback(track, resolved)
                 val kbps = resolved.bitrateBps?.div(1000uL)
@@ -1535,10 +1610,13 @@ fun YtmScreen(
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
 
-    BackHandler(enabled = state.showLyricsSheet || state.showNowPlaying || state.detailStack.isNotEmpty()) {
+    BackHandler(
+        enabled = state.showLyricsSheet || state.showNowPlaying || state.showSettings || state.detailStack.isNotEmpty()
+    ) {
         when {
             state.showLyricsSheet -> viewModel.dismissLyricsSheet()
             state.showNowPlaying -> viewModel.dismissNowPlaying()
+            state.showSettings -> viewModel.dismissSettings()
             state.detailStack.isNotEmpty() -> viewModel.popDetail()
         }
     }
@@ -1658,10 +1736,15 @@ fun YtmScreen(
         )
     }
 
+    val rootBrush = if (state.settings.amoledBlack) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black, Color.Black))
+    } else {
+        YtmPalette.AtmosphericBackground
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(YtmPalette.AtmosphericBackground)
+            .background(rootBrush)
     ) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -1781,9 +1864,12 @@ fun YtmScreen(
                                 )
                             }
                         }
-                        if (state.currentTab != AppTab.SEARCH || state.detailStack.isNotEmpty()) {
+                        if (state.currentTab != AppTab.SEARCH || state.detailStack.isNotEmpty() || state.showSettings) {
                             IconButton(
-                                onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                                onClick = {
+                                    viewModel.dismissSettings()
+                                    viewModel.selectTab(AppTab.SEARCH)
+                                },
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
@@ -1792,6 +1878,17 @@ fun YtmScreen(
                                     tint = YtmPalette.TextPrimary,
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = viewModel::openSettings,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = YtmPalette.TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                         AccountPill(
                             account = state.account,
@@ -1859,7 +1956,17 @@ fun YtmScreen(
                     }
                 }
 
-                when (val topDetail = state.detailStack.lastOrNull()) {
+                if (state.showSettings) {
+                    SettingsScreen(
+                        settings = state.settings,
+                        account = state.account,
+                        onBack = viewModel::dismissSettings,
+                        onUpdateSettings = viewModel::updateSettings,
+                        onClearCaches = viewModel::clearAllCaches,
+                        onSignInClick = viewModel::openLogin,
+                        onSignOutClick = viewModel::signOut,
+                    )
+                } else when (val topDetail = state.detailStack.lastOrNull()) {
                     is DetailPage.Collection -> CollectionDetailScreen(
                         detail = topDetail.detail,
                         currentTrackId = state.currentTrack?.id,
@@ -2088,6 +2195,9 @@ fun YtmScreen(
                 durationMs = state.durationMs,
                 isPlaying = state.isPlaying,
                 isLoadingPlayback = state.isResolvingStream || state.isBuffering,
+                focusBlurEnabled = state.settings.lyricsBlurEnabled,
+                karaokeWordSyncEnabled = state.settings.karaokeWordSyncEnabled,
+                lyricsSize = state.settings.lyricsSize,
                 onDismiss = viewModel::dismissLyricsSheet,
                 onRetry = viewModel::retryLyrics,
                 onSeekTo = viewModel::seekTo,

@@ -53,6 +53,12 @@ internal object StreamHeaderRegistry {
             return map[url]
         }
     }
+
+    fun clear() {
+        synchronized(lock) {
+            map.clear()
+        }
+    }
 }
 
 /**
@@ -203,7 +209,32 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun applyAudioSettings(player: ExoPlayer) {
+            player.skipSilenceEnabled = PlaybackSettingsBus.skipSilenceEnabled
+            player.setPlaybackSpeed(PlaybackSettingsBus.playbackSpeed)
+            val loudnessDb = player.currentMediaItem?.mediaId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ResolvedStreamCache.getValid(it)?.loudnessDb }
+            player.volume = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
+        }
+
+        PlaybackSettingsBus.onAudioSettingsChanged = {
+            mainHandler.post { applyAudioSettings(exoPlayer) }
+        }
+        applyAudioSettings(exoPlayer)
+
         exoPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                applyAudioSettings(exoPlayer)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    applyAudioSettings(exoPlayer)
+                }
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 exoPlayer.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }?.let { id ->
                     ResolvedStreamCache.invalidate(id)

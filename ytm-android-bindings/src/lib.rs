@@ -371,6 +371,32 @@ pub struct ResolvedStreamInfo {
     pub is_hls: bool,
     pub duration_ms: u64,
     pub bitrate_bps: Option<u64>,
+    pub loudness_db: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioPreferenceValue {
+    Auto,
+    Aac,
+    Opus,
+}
+
+impl From<AudioPreferenceValue> for ytm_core::client::AudioPreference {
+    fn from(v: AudioPreferenceValue) -> Self {
+        match v {
+            AudioPreferenceValue::Auto => Self::Auto,
+            AudioPreferenceValue::Aac => Self::Aac,
+            AudioPreferenceValue::Opus => Self::Opus,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ClientSettingsInput {
+    pub private_mode: bool,
+    pub external_lyrics: bool,
+    pub audio_preference: AudioPreferenceValue,
+    pub include_videos: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -440,7 +466,21 @@ impl YtmBridge {
             is_hls: s.is_hls,
             duration_ms: s.duration_ms,
             bitrate_bps: s.bitrate_bps,
+            loudness_db: s.loudness_db,
         })
+    }
+
+    pub fn apply_settings(&self, settings: ClientSettingsInput) {
+        self.client.update_settings(ytm_core::client::ClientSettings {
+            private_mode: settings.private_mode,
+            external_lyrics: settings.external_lyrics,
+            audio_preference: settings.audio_preference.into(),
+            include_videos: settings.include_videos,
+        });
+    }
+
+    pub fn clear_caches(&self) {
+        self.client.clear_caches();
     }
 
     pub fn set_auth_cookies(&self, cookie_string: String) -> Result<AccountInfo, YtmError> {

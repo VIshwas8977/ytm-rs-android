@@ -74,4 +74,10 @@ internal object ResolvedStreamCache {
             map.remove(videoId)
         }
     }
+
+    fun clear() {
+        synchronized(lock) {
+            map.clear()
+        }
+    }
 }

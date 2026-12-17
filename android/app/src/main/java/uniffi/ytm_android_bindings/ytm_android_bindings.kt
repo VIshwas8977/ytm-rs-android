@@ -770,6 +770,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -791,7 +795,11 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_add_playlist_tracks(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_album(
 ): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_apply_settings(
+): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_artist(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_clear_caches(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_create_playlist(
 ): Short
@@ -902,8 +910,12 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_add_playlist_tracks(`ptr`: P
 ): Byte
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_album(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_apply_settings(`ptr`: Pointer,`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_artist(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_clear_caches(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_create_playlist(`ptr`: Pointer,`title`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_delete_playlist(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1085,7 +1097,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_album() != 9785.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_apply_settings() != 63249.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_artist() != 6598.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_clear_caches() != 6757.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_create_playlist() != 28103.toShort()) {
@@ -1375,6 +1393,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 /**
  * @suppress
  */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1559,7 +1600,11 @@ public interface YtmBridgeInterface {
     
     fun `album`(`id`: kotlin.String): CollectionDetailInfo
     
+    fun `applySettings`(`settings`: ClientSettingsInput)
+    
     fun `artist`(`id`: kotlin.String): ArtistDetailInfo
+    
+    fun `clearCaches`()
     
     fun `createPlaylist`(`title`: kotlin.String, `videoId`: kotlin.String?): kotlin.String
     
@@ -1738,6 +1783,17 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     }
     
 
+    override fun `applySettings`(`settings`: ClientSettingsInput)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_apply_settings(
+        it, FfiConverterTypeClientSettingsInput.lower(`settings`),_status)
+}
+    }
+    
+    
+
     
     @Throws(YtmException::class)override fun `artist`(`id`: kotlin.String): ArtistDetailInfo {
             return FfiConverterTypeArtistDetailInfo.lift(
@@ -1749,6 +1805,17 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     }
     )
     }
+    
+
+    override fun `clearCaches`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_clear_caches(
+        it, _status)
+}
+    }
+    
     
 
     
@@ -2274,6 +2341,46 @@ public object FfiConverterTypeCardItem: FfiConverterRustBuffer<CardItem> {
 
 
 
+data class ClientSettingsInput (
+    var `privateMode`: kotlin.Boolean, 
+    var `externalLyrics`: kotlin.Boolean, 
+    var `audioPreference`: AudioPreferenceValue, 
+    var `includeVideos`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeClientSettingsInput: FfiConverterRustBuffer<ClientSettingsInput> {
+    override fun read(buf: ByteBuffer): ClientSettingsInput {
+        return ClientSettingsInput(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeAudioPreferenceValue.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ClientSettingsInput) = (
+            FfiConverterBoolean.allocationSize(value.`privateMode`) +
+            FfiConverterBoolean.allocationSize(value.`externalLyrics`) +
+            FfiConverterTypeAudioPreferenceValue.allocationSize(value.`audioPreference`) +
+            FfiConverterBoolean.allocationSize(value.`includeVideos`)
+    )
+
+    override fun write(value: ClientSettingsInput, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`privateMode`, buf)
+            FfiConverterBoolean.write(value.`externalLyrics`, buf)
+            FfiConverterTypeAudioPreferenceValue.write(value.`audioPreference`, buf)
+            FfiConverterBoolean.write(value.`includeVideos`, buf)
+    }
+}
+
+
+
 data class CollectionDetailInfo (
     var `id`: kotlin.String, 
     var `isAlbum`: kotlin.Boolean, 
@@ -2670,7 +2777,8 @@ data class ResolvedStreamInfo (
     var `expirySecs`: kotlin.ULong?, 
     var `isHls`: kotlin.Boolean, 
     var `durationMs`: kotlin.ULong, 
-    var `bitrateBps`: kotlin.ULong?
+    var `bitrateBps`: kotlin.ULong?, 
+    var `loudnessDb`: kotlin.Float?
 ) {
     
     companion object
@@ -2690,6 +2798,7 @@ public object FfiConverterTypeResolvedStreamInfo: FfiConverterRustBuffer<Resolve
             FfiConverterBoolean.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalFloat.read(buf),
         )
     }
 
@@ -2701,7 +2810,8 @@ public object FfiConverterTypeResolvedStreamInfo: FfiConverterRustBuffer<Resolve
             FfiConverterOptionalULong.allocationSize(value.`expirySecs`) +
             FfiConverterBoolean.allocationSize(value.`isHls`) +
             FfiConverterULong.allocationSize(value.`durationMs`) +
-            FfiConverterOptionalULong.allocationSize(value.`bitrateBps`)
+            FfiConverterOptionalULong.allocationSize(value.`bitrateBps`) +
+            FfiConverterOptionalFloat.allocationSize(value.`loudnessDb`)
     )
 
     override fun write(value: ResolvedStreamInfo, buf: ByteBuffer) {
@@ -2713,6 +2823,7 @@ public object FfiConverterTypeResolvedStreamInfo: FfiConverterRustBuffer<Resolve
             FfiConverterBoolean.write(value.`isHls`, buf)
             FfiConverterULong.write(value.`durationMs`, buf)
             FfiConverterOptionalULong.write(value.`bitrateBps`, buf)
+            FfiConverterOptionalFloat.write(value.`loudnessDb`, buf)
     }
 }
 
@@ -2807,6 +2918,37 @@ public object FfiConverterTypeTrackLyricsInfo: FfiConverterRustBuffer<TrackLyric
             FfiConverterBoolean.write(value.`incomplete`, buf)
     }
 }
+
+
+
+
+enum class AudioPreferenceValue {
+    
+    AUTO,
+    AAC,
+    OPUS;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAudioPreferenceValue: FfiConverterRustBuffer<AudioPreferenceValue> {
+    override fun read(buf: ByteBuffer) = try {
+        AudioPreferenceValue.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: AudioPreferenceValue) = 4UL
+
+    override fun write(value: AudioPreferenceValue, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -3022,6 +3164,38 @@ public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
         } else {
             buf.put(1)
             FfiConverterULong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalFloat: FfiConverterRustBuffer<kotlin.Float?> {
+    override fun read(buf: ByteBuffer): kotlin.Float? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterFloat.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Float?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterFloat.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Float?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterFloat.write(value, buf)
         }
     }
 }

@@ -64,6 +64,9 @@ fun AppleMusicLyricsOverlay(
     durationMs: Long,
     isPlaying: Boolean,
     isLoadingPlayback: Boolean,
+    focusBlurEnabled: Boolean = true,
+    karaokeWordSyncEnabled: Boolean = true,
+    lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -199,6 +202,9 @@ fun AppleMusicLyricsOverlay(
                     AppleMusicLyricsBody(
                         source = bestSource,
                         positionMs = positionMs,
+                        focusBlurEnabled = focusBlurEnabled,
+                        karaokeWordSyncEnabled = karaokeWordSyncEnabled,
+                        lyricsSize = lyricsSize,
                         onSeekTo = onSeekTo,
                     )
                 }
@@ -327,6 +333,9 @@ fun AppleMusicLyricsOverlay(
 private fun AppleMusicLyricsBody(
     source: LyricsSourceItem,
     positionMs: Long,
+    focusBlurEnabled: Boolean,
+    karaokeWordSyncEnabled: Boolean,
+    lyricsSize: LyricsSizeOption,
     onSeekTo: (Long) -> Unit,
 ) {
     val isSynced = source.sync != LyricsSyncModeValue.NONE
@@ -373,6 +382,9 @@ private fun AppleMusicLyricsBody(
                 isPast = isSynced && idx < activeIndex,
                 distanceFromActive = distance,
                 positionMs = posMs,
+                focusBlurEnabled = focusBlurEnabled,
+                karaokeWordSyncEnabled = karaokeWordSyncEnabled,
+                lyricsSize = lyricsSize,
                 onClick = {
                     if (isSynced && line.startMs >= 0) {
                         onSeekTo(line.startMs.toLong())
@@ -402,6 +414,9 @@ private fun AppleMusicLyricLine(
     isPast: Boolean,
     distanceFromActive: Int,
     positionMs: Int,
+    focusBlurEnabled: Boolean,
+    karaokeWordSyncEnabled: Boolean,
+    lyricsSize: LyricsSizeOption,
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
@@ -420,7 +435,7 @@ private fun AppleMusicLyricLine(
         label = "lyric_color",
     )
 
-    val blurRadius = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isSynced && !isActive && distanceFromActive >= 2) {
+    val blurRadius = if (focusBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isSynced && !isActive && distanceFromActive >= 2) {
         1.4.dp
     } else {
         0.dp
@@ -454,10 +469,11 @@ private fun AppleMusicLyricLine(
                     color = lineColor,
                 )
             }
-        } else if (isActive && line.parts.isNotEmpty()) {
+        } else if (karaokeWordSyncEnabled && isActive && line.parts.isNotEmpty()) {
             val mainParts = line.parts.filter { !it.isBg }
             val bgParts = line.parts.filter { it.isBg }
             val activeParts = if (mainParts.isNotEmpty()) mainParts else line.parts
+            val activeSp = lyricsSize.activeSp
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val annotatedMain = buildAnnotatedString {
@@ -475,8 +491,8 @@ private fun AppleMusicLyricLine(
                 }
                 Text(
                     text = annotatedMain,
-                    fontSize = 28.sp,
-                    lineHeight = 35.sp,
+                    fontSize = activeSp.sp,
+                    lineHeight = (activeSp + 7f).sp,
                     letterSpacing = (-0.3).sp,
                 )
                 if (bgParts.isNotEmpty() && mainParts.isNotEmpty()) {
@@ -495,16 +511,17 @@ private fun AppleMusicLyricLine(
                     }
                     Text(
                         text = annotatedBg,
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
+                        fontSize = (activeSp - 8f).sp,
+                        lineHeight = (activeSp - 2f).sp,
                     )
                 }
             }
         } else {
+            val inactiveSp = if (!isSynced) (lyricsSize.inactiveSp - 4f) else lyricsSize.inactiveSp
             Text(
                 text = line.text,
-                fontSize = if (!isSynced) 22.sp else 27.sp,
-                lineHeight = if (!isSynced) 30.sp else 34.sp,
+                fontSize = inactiveSp.sp,
+                lineHeight = (inactiveSp + 7f).sp,
                 letterSpacing = (-0.3).sp,
                 fontWeight = FontWeight.Bold,
                 color = lineColor,
