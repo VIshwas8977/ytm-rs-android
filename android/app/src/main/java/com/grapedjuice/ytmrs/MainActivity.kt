@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -235,7 +236,7 @@ class MainViewModel(
 
         viewModelScope.launch {
             while (true) {
-                delay(if (_state.value.showLyricsSheet) 150 else 350)
+                delay(if (_state.value.showLyricsSheet) 50 else 350)
                 val mc = controller
                 if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
                     _state.update {
@@ -1171,10 +1172,6 @@ class MainViewModel(
         loadLyricsForTrack(track, force = true)
     }
 
-    fun selectLyricsSource(index: Int) {
-        _state.update { it.copy(lyricsState = it.lyricsState.copy(selectedSourceIndex = index)) }
-    }
-
     private fun loadLyricsForTrack(track: TrackItem, force: Boolean) {
         val cur = _state.value.lyricsState
         if (!force && cur.trackId == track.id && (cur.isLoading || cur.data != null)) return
@@ -1205,7 +1202,6 @@ class MainViewModel(
                                 trackId = track.id,
                                 isLoading = false,
                                 data = info,
-                                selectedSourceIndex = 0,
                             )
                         )
                     }
@@ -1539,8 +1535,9 @@ fun YtmScreen(
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
 
-    BackHandler(enabled = state.showNowPlaying || state.detailStack.isNotEmpty()) {
+    BackHandler(enabled = state.showLyricsSheet || state.showNowPlaying || state.detailStack.isNotEmpty()) {
         when {
+            state.showLyricsSheet -> viewModel.dismissLyricsSheet()
             state.showNowPlaying -> viewModel.dismissNowPlaying()
             state.detailStack.isNotEmpty() -> viewModel.popDetail()
         }
@@ -1608,18 +1605,6 @@ fun YtmScreen(
             onToggleRepeat = viewModel::toggleRepeatMode,
             onToggleShuffle = viewModel::toggleShuffleMode,
             onClearUpcoming = viewModel::clearUpcomingQueue,
-        )
-    }
-
-    if (state.showLyricsSheet) {
-        LyricsBottomSheet(
-            track = state.currentTrack,
-            lyricsState = state.lyricsState,
-            positionMs = state.positionMs,
-            onDismiss = viewModel::dismissLyricsSheet,
-            onRetry = viewModel::retryLyrics,
-            onSelectSource = viewModel::selectLyricsSource,
-            onSeekTo = viewModel::seekTo,
         )
     }
 
@@ -1783,6 +1768,19 @@ fun YtmScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (state.currentTab == AppTab.HOME && state.detailStack.isEmpty()) {
+                            IconButton(
+                                onClick = viewModel::refreshHome,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh home",
+                                    tint = YtmPalette.TextSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                         if (state.currentTab != AppTab.SEARCH || state.detailStack.isNotEmpty()) {
                             IconButton(
                                 onClick = { viewModel.selectTab(AppTab.SEARCH) },
@@ -1904,7 +1902,6 @@ fun YtmScreen(
                         AppTab.HOME -> HomeScreen(
                             state = state.homeState,
                             currentTrackId = state.currentTrack?.id,
-                            onSelectChip = viewModel::selectHomeChip,
                             onRefresh = viewModel::refreshHome,
                             onLoadMore = viewModel::loadMoreHome,
                             onOpenCard = viewModel::openCard,
@@ -2077,6 +2074,27 @@ fun YtmScreen(
                     onOpenLyrics = viewModel::openLyricsSheet,
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = state.showLyricsSheet && state.currentTrack != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        ) {
+            AppleMusicLyricsOverlay(
+                track = state.currentTrack,
+                lyricsState = state.lyricsState,
+                positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                isPlaying = state.isPlaying,
+                isLoadingPlayback = state.isResolvingStream || state.isBuffering,
+                onDismiss = viewModel::dismissLyricsSheet,
+                onRetry = viewModel::retryLyrics,
+                onSeekTo = viewModel::seekTo,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onPrevious = viewModel::skipPrevious,
+                onNext = viewModel::skipNext,
+            )
         }
     }
 }

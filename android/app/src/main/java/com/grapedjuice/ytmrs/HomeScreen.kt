@@ -49,7 +49,6 @@ data class HomeUiState(
 fun HomeScreen(
     state: HomeUiState,
     currentTrackId: String?,
-    onSelectChip: (HomeChipItem) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenCard: (CardItem) -> Unit,
@@ -60,36 +59,6 @@ fun HomeScreen(
     onLikeTrack: (TrackItem) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        if (state.chips.isNotEmpty() || state.loaded) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(state.chips, key = { idx, c -> "${idx}_${c.title}" }) { _, chip ->
-                        GlassFilterChip(
-                            text = chip.title,
-                            selected = chip.selected,
-                            onClick = { onSelectChip(chip) },
-                        )
-                    }
-                }
-                IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh home feed",
-                        tint = YtmPalette.TextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
         when {
             state.isLoading && state.shelves.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
