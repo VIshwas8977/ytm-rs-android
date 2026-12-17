@@ -768,6 +768,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -798,6 +800,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_delete_playlist(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_dislike_track(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_edit_playlist(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_get_lyrics(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_feed(
 ): Short
@@ -908,6 +912,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_dislike_track(`ptr`: Pointer
 ): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_edit_playlist(`ptr`: Pointer,`id`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`privacy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_get_lyrics(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationSecs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_home_feed(`ptr`: Pointer,`params`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_home_more(`ptr`: Pointer,`continuation`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1092,6 +1098,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_edit_playlist() != 44388.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_get_lyrics() != 51261.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_home_feed() != 54972.toShort()) {
@@ -1320,6 +1329,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1536,6 +1568,8 @@ public interface YtmBridgeInterface {
     fun `dislikeTrack`(`videoId`: kotlin.String)
     
     fun `editPlaylist`(`id`: kotlin.String, `title`: kotlin.String, `description`: kotlin.String, `privacy`: kotlin.String?)
+    
+    fun `getLyrics`(`videoId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String?, `durationSecs`: kotlin.UInt?): TrackLyricsInfo
     
     fun `homeFeed`(`params`: kotlin.String?): HomeFeedInfo
     
@@ -1764,6 +1798,19 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
 }
     }
     
+    
+
+    
+    @Throws(YtmException::class)override fun `getLyrics`(`videoId`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String?, `durationSecs`: kotlin.UInt?): TrackLyricsInfo {
+            return FfiConverterTypeTrackLyricsInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_get_lyrics(
+        it, FfiConverterString.lower(`videoId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`artist`),FfiConverterOptionalString.lower(`album`),FfiConverterOptionalUInt.lower(`durationSecs`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -2451,6 +2498,130 @@ public object FfiConverterTypeHomeShelfItem: FfiConverterRustBuffer<HomeShelfIte
 
 
 
+data class LyricsLineItem (
+    var `startMs`: kotlin.Int, 
+    var `durMs`: kotlin.Int, 
+    var `text`: kotlin.String, 
+    var `instrumental`: kotlin.Boolean, 
+    var `parts`: List<LyricsPartItem>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLyricsLineItem: FfiConverterRustBuffer<LyricsLineItem> {
+    override fun read(buf: ByteBuffer): LyricsLineItem {
+        return LyricsLineItem(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeLyricsPartItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LyricsLineItem) = (
+            FfiConverterInt.allocationSize(value.`startMs`) +
+            FfiConverterInt.allocationSize(value.`durMs`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`instrumental`) +
+            FfiConverterSequenceTypeLyricsPartItem.allocationSize(value.`parts`)
+    )
+
+    override fun write(value: LyricsLineItem, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`startMs`, buf)
+            FfiConverterInt.write(value.`durMs`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`instrumental`, buf)
+            FfiConverterSequenceTypeLyricsPartItem.write(value.`parts`, buf)
+    }
+}
+
+
+
+data class LyricsPartItem (
+    var `startMs`: kotlin.Int, 
+    var `durMs`: kotlin.Int, 
+    var `text`: kotlin.String, 
+    var `isBg`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLyricsPartItem: FfiConverterRustBuffer<LyricsPartItem> {
+    override fun read(buf: ByteBuffer): LyricsPartItem {
+        return LyricsPartItem(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LyricsPartItem) = (
+            FfiConverterInt.allocationSize(value.`startMs`) +
+            FfiConverterInt.allocationSize(value.`durMs`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`isBg`)
+    )
+
+    override fun write(value: LyricsPartItem, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`startMs`, buf)
+            FfiConverterInt.write(value.`durMs`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`isBg`, buf)
+    }
+}
+
+
+
+data class LyricsSourceItem (
+    var `provider`: kotlin.String, 
+    var `sync`: LyricsSyncModeValue, 
+    var `songwriters`: List<kotlin.String>, 
+    var `lines`: List<LyricsLineItem>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLyricsSourceItem: FfiConverterRustBuffer<LyricsSourceItem> {
+    override fun read(buf: ByteBuffer): LyricsSourceItem {
+        return LyricsSourceItem(
+            FfiConverterString.read(buf),
+            FfiConverterTypeLyricsSyncModeValue.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeLyricsLineItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LyricsSourceItem) = (
+            FfiConverterString.allocationSize(value.`provider`) +
+            FfiConverterTypeLyricsSyncModeValue.allocationSize(value.`sync`) +
+            FfiConverterSequenceString.allocationSize(value.`songwriters`) +
+            FfiConverterSequenceTypeLyricsLineItem.allocationSize(value.`lines`)
+    )
+
+    override fun write(value: LyricsSourceItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`provider`, buf)
+            FfiConverterTypeLyricsSyncModeValue.write(value.`sync`, buf)
+            FfiConverterSequenceString.write(value.`songwriters`, buf)
+            FfiConverterSequenceTypeLyricsLineItem.write(value.`lines`, buf)
+    }
+}
+
+
+
 data class PlaylistPageInfo (
     var `tracks`: List<CollectionTrackItem>, 
     var `continuation`: kotlin.String?
@@ -2595,6 +2766,38 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
 
 
 
+data class TrackLyricsInfo (
+    var `sources`: List<LyricsSourceItem>, 
+    var `incomplete`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTrackLyricsInfo: FfiConverterRustBuffer<TrackLyricsInfo> {
+    override fun read(buf: ByteBuffer): TrackLyricsInfo {
+        return TrackLyricsInfo(
+            FfiConverterSequenceTypeLyricsSourceItem.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TrackLyricsInfo) = (
+            FfiConverterSequenceTypeLyricsSourceItem.allocationSize(value.`sources`) +
+            FfiConverterBoolean.allocationSize(value.`incomplete`)
+    )
+
+    override fun write(value: TrackLyricsInfo, buf: ByteBuffer) {
+            FfiConverterSequenceTypeLyricsSourceItem.write(value.`sources`, buf)
+            FfiConverterBoolean.write(value.`incomplete`, buf)
+    }
+}
+
+
+
 
 enum class CardKind {
     
@@ -2619,6 +2822,37 @@ public object FfiConverterTypeCardKind: FfiConverterRustBuffer<CardKind> {
     override fun allocationSize(value: CardKind) = 4UL
 
     override fun write(value: CardKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class LyricsSyncModeValue {
+    
+    NONE,
+    LINE,
+    WORD;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLyricsSyncModeValue: FfiConverterRustBuffer<LyricsSyncModeValue> {
+    override fun read(buf: ByteBuffer) = try {
+        LyricsSyncModeValue.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: LyricsSyncModeValue) = 4UL
+
+    override fun write(value: LyricsSyncModeValue, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3040,6 +3274,90 @@ public object FfiConverterSequenceTypeHomeShelfItem: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeHomeShelfItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeLyricsLineItem: FfiConverterRustBuffer<List<LyricsLineItem>> {
+    override fun read(buf: ByteBuffer): List<LyricsLineItem> {
+        val len = buf.getInt()
+        return List<LyricsLineItem>(len) {
+            FfiConverterTypeLyricsLineItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<LyricsLineItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeLyricsLineItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<LyricsLineItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeLyricsLineItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeLyricsPartItem: FfiConverterRustBuffer<List<LyricsPartItem>> {
+    override fun read(buf: ByteBuffer): List<LyricsPartItem> {
+        val len = buf.getInt()
+        return List<LyricsPartItem>(len) {
+            FfiConverterTypeLyricsPartItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<LyricsPartItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeLyricsPartItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<LyricsPartItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeLyricsPartItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeLyricsSourceItem: FfiConverterRustBuffer<List<LyricsSourceItem>> {
+    override fun read(buf: ByteBuffer): List<LyricsSourceItem> {
+        val len = buf.getInt()
+        return List<LyricsSourceItem>(len) {
+            FfiConverterTypeLyricsSourceItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<LyricsSourceItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeLyricsSourceItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<LyricsSourceItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeLyricsSourceItem.write(it, buf)
         }
     }
 }

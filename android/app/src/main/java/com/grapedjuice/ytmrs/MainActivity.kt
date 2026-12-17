@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -135,6 +136,8 @@ data class PlayerUiState(
     val shuffleEnabled: Boolean = false,
     val showQueueSheet: Boolean = false,
     val homeState: HomeUiState = HomeUiState(),
+    val showLyricsSheet: Boolean = false,
+    val lyricsState: LyricsUiState = LyricsUiState(),
 )
 
 class MainViewModel(
@@ -224,7 +227,7 @@ class MainViewModel(
 
         viewModelScope.launch {
             while (true) {
-                delay(400)
+                delay(if (_state.value.showLyricsSheet) 150 else 350)
                 val mc = controller
                 if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
                     _state.update {
@@ -306,6 +309,9 @@ class MainViewModel(
         }
         if (activeTrack != null && activeTrack.id != prevId) {
             refreshCurrentTrackRating(activeTrack.id)
+            if (_state.value.showLyricsSheet) {
+                loadLyricsForTrack(activeTrack, force = true)
+            }
         }
     }
 
@@ -1131,6 +1137,76 @@ class MainViewModel(
         _state.update { it.copy(showQueueSheet = false) }
     }
 
+    fun openLyricsSheet() {
+        _state.update { it.copy(showLyricsSheet = true) }
+        val track = _state.value.currentTrack ?: return
+        loadLyricsForTrack(track, force = false)
+    }
+
+    fun dismissLyricsSheet() {
+        _state.update { it.copy(showLyricsSheet = false) }
+    }
+
+    fun retryLyrics() {
+        val track = _state.value.currentTrack ?: return
+        loadLyricsForTrack(track, force = true)
+    }
+
+    fun selectLyricsSource(index: Int) {
+        _state.update { it.copy(lyricsState = it.lyricsState.copy(selectedSourceIndex = index)) }
+    }
+
+    private fun loadLyricsForTrack(track: TrackItem, force: Boolean) {
+        val cur = _state.value.lyricsState
+        if (!force && cur.trackId == track.id && (cur.isLoading || cur.data != null)) return
+        _state.update {
+            it.copy(
+                lyricsState = LyricsUiState(
+                    trackId = track.id,
+                    isLoading = true,
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.getLyrics(
+                        videoId = track.id,
+                        title = track.title,
+                        artist = track.artists,
+                        album = track.album,
+                        durationSecs = track.durationSecs,
+                    )
+                }
+            }.onSuccess { info ->
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update {
+                        it.copy(
+                            lyricsState = LyricsUiState(
+                                trackId = track.id,
+                                isLoading = false,
+                                data = info,
+                                selectedSourceIndex = 0,
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update {
+                        it.copy(
+                            lyricsState = LyricsUiState(
+                                trackId = track.id,
+                                isLoading = false,
+                                error = err.message ?: err.javaClass.simpleName,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun jumpToQueueIndex(index: Int) {
         val mc = controller ?: return
         if (index !in 0 until mc.mediaItemCount) return
@@ -1522,6 +1598,18 @@ fun YtmScreen(
         )
     }
 
+    if (state.showLyricsSheet) {
+        LyricsBottomSheet(
+            track = state.currentTrack,
+            lyricsState = state.lyricsState,
+            positionMs = state.positionMs,
+            onDismiss = viewModel::dismissLyricsSheet,
+            onRetry = viewModel::retryLyrics,
+            onSelectSource = viewModel::selectLyricsSource,
+            onSeekTo = viewModel::seekTo,
+        )
+    }
+
     state.account?.takeIf { state.showAccountDialog }?.let { account ->
         AlertDialog(
             onDismissRequest = viewModel::dismissAccountDialog,
@@ -1587,6 +1675,7 @@ fun YtmScreen(
                         canRate = state.account != null,
                         isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
                         queueCount = state.queue.size,
+                        onOpenLyrics = viewModel::openLyricsSheet,
                         onOpenQueue = viewModel::openQueueSheet,
                         onToggleLike = viewModel::toggleCurrentTrackLike,
                         onTogglePlayPause = viewModel::togglePlayPause,
@@ -2057,6 +2146,7 @@ private fun MiniPlayerBar(
     canRate: Boolean,
     isLiked: Boolean,
     queueCount: Int,
+    onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -2136,13 +2226,21 @@ private fun MiniPlayerBar(
                         )
                     }
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Next",
                     )
                 }
-                IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Lyrics,
+                        contentDescription = "Lyrics",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = "Queue ($queueCount)",

@@ -237,6 +237,85 @@ pub struct HomeFeedInfo {
     pub continuation: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LyricsSyncModeValue {
+    None,
+    Line,
+    Word,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LyricsPartItem {
+    pub start_ms: i32,
+    pub dur_ms: i32,
+    pub text: String,
+    pub is_bg: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LyricsLineItem {
+    pub start_ms: i32,
+    pub dur_ms: i32,
+    pub text: String,
+    pub instrumental: bool,
+    pub parts: Vec<LyricsPartItem>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LyricsSourceItem {
+    pub provider: String,
+    pub sync: LyricsSyncModeValue,
+    pub songwriters: Vec<String>,
+    pub lines: Vec<LyricsLineItem>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TrackLyricsInfo {
+    pub sources: Vec<LyricsSourceItem>,
+    pub incomplete: bool,
+}
+
+impl From<ytm_core::client::TrackLyrics> for TrackLyricsInfo {
+    fn from(t: ytm_core::client::TrackLyrics) -> Self {
+        Self {
+            sources: t
+                .sources
+                .into_iter()
+                .map(|s| LyricsSourceItem {
+                    provider: s.provider,
+                    sync: match s.sync {
+                        ytm_core::client::LyricsSyncMode::None => LyricsSyncModeValue::None,
+                        ytm_core::client::LyricsSyncMode::Line => LyricsSyncModeValue::Line,
+                        ytm_core::client::LyricsSyncMode::Word => LyricsSyncModeValue::Word,
+                    },
+                    songwriters: s.songwriters,
+                    lines: s
+                        .lines
+                        .into_iter()
+                        .map(|l| LyricsLineItem {
+                            start_ms: l.start_ms,
+                            dur_ms: l.dur_ms,
+                            text: l.text,
+                            instrumental: l.instrumental,
+                            parts: l
+                                .parts
+                                .into_iter()
+                                .map(|p| LyricsPartItem {
+                                    start_ms: p.start_ms,
+                                    dur_ms: p.dur_ms,
+                                    text: p.text,
+                                    is_bg: p.is_bg,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            incomplete: t.incomplete,
+        }
+    }
+}
+
 impl From<ytm_core::client::HomeFeedPage> for HomeFeedInfo {
     fn from(p: ytm_core::client::HomeFeedPage) -> Self {
         Self {
@@ -501,5 +580,23 @@ impl YtmBridge {
     pub fn home_more(&self, continuation: String) -> Result<HomeFeedInfo, YtmError> {
         let feed = self.rt.block_on(self.client.home_more(&continuation))?;
         Ok(feed.into())
+    }
+
+    pub fn get_lyrics(
+        &self,
+        video_id: String,
+        title: String,
+        artist: String,
+        album: Option<String>,
+        duration_secs: Option<u32>,
+    ) -> Result<TrackLyricsInfo, YtmError> {
+        let lyrics = self.rt.block_on(self.client.get_track_lyrics(
+            &video_id,
+            &title,
+            &artist,
+            album.as_deref(),
+            duration_secs,
+        ))?;
+        Ok(lyrics.into())
     }
 }

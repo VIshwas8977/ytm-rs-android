@@ -191,6 +191,44 @@ pub struct HomeFeedPage {
     pub continuation: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LyricsSyncMode {
+    None,
+    Line,
+    Word,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LyricsPart {
+    pub start_ms: i32,
+    pub dur_ms: i32,
+    pub text: String,
+    pub is_bg: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LyricsLine {
+    pub start_ms: i32,
+    pub dur_ms: i32,
+    pub text: String,
+    pub instrumental: bool,
+    pub parts: Vec<LyricsPart>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LyricsSource {
+    pub provider: String,
+    pub sync: LyricsSyncMode,
+    pub songwriters: Vec<String>,
+    pub lines: Vec<LyricsLine>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TrackLyrics {
+    pub sources: Vec<LyricsSource>,
+    pub incomplete: bool,
+}
+
 pub const LIKED_MUSIC_PLAYLIST_ID: &str = "LM";
 
 pub struct YtmClient {
@@ -381,6 +419,56 @@ impl YtmClient {
         let api = self.api.clone();
         let vid = video_id.to_owned();
         self.lyrics.fetch(&query, async move { ytm::lyrics(&api, &vid).await }).await
+    }
+
+    pub async fn get_track_lyrics(
+        &self,
+        video_id: &str,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        duration_secs: Option<u32>,
+    ) -> anyhow::Result<TrackLyrics> {
+        let set = self
+            .get_lyrics(video_id, title, artist, album, duration_secs)
+            .await?;
+        let sources = set
+            .sources
+            .into_iter()
+            .map(|src| LyricsSource {
+                provider: src.provider.name().to_owned(),
+                sync: match src.sync {
+                    lyrics::Sync::None => LyricsSyncMode::None,
+                    lyrics::Sync::Line => LyricsSyncMode::Line,
+                    lyrics::Sync::Word => LyricsSyncMode::Word,
+                },
+                songwriters: src.songwriters,
+                lines: src
+                    .lines
+                    .into_iter()
+                    .map(|l| LyricsLine {
+                        start_ms: l.start,
+                        dur_ms: l.dur,
+                        text: l.text,
+                        instrumental: l.instrumental,
+                        parts: l
+                            .parts
+                            .into_iter()
+                            .map(|p| LyricsPart {
+                                start_ms: p.start,
+                                dur_ms: p.dur,
+                                text: p.text,
+                                is_bg: p.bg,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(TrackLyrics {
+            sources,
+            incomplete: set.incomplete,
+        })
     }
 
     fn require_signed_in(&self) -> anyhow::Result<()> {

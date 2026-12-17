@@ -57,3 +57,25 @@ adb install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 3. Tap one of the filter chips at the top (e.g. Energize / Focus / Workout / Relax) -> verify the shelves update; tap the selected chip again to clear the filter.
 4. Scroll to the bottom of Home and tap **Load more** if shown -> verify additional shelves append cleanly.
 5. Tap a song row (or **Play all** on Quick picks) to play/queue songs, and tap a playlist/album/artist card to open its detail view.
+
+---
+
+## Task E: Synced lyrics
+**Status:** Built (`cargo check -p ytm-rs`, `cargo check -p ytm-core -p ytm-android-bindings`, `cargo-ndk arm64-v8a`, UniFFI Kotlin bindings, and `assembleDebug` succeeded); not yet device-tested on lyrics UI taps.
+
+**Steps to test on your phone:**
+1. Play any popular song with lyrics (e.g. `never gonna give you up` or `bohemian rhapsody`).
+2. Tap the **Lyrics** note icon in the mini-player bar.
+3. Verify lyrics load and display source chips at the top when multiple providers exist (e.g. **Better Lyrics**, **Unison**, **LRCLib**, **YouTube Music**).
+4. During playback, confirm the active line highlights and auto-scrolls smoothly with playback position (and word-by-word highlight appears for word-synced sources).
+5. Tap any synced line to verify playback seeks directly to that line's timestamp, and switch between source chips (including plain/unsynced fallback).
+
+---
+
+## Task F: HLS `.m3u8` fallback
+**Status:** Skipped (not started — omitted per user instruction).
+
+---
+
+## Task G: Additional ABIs (`armeabi-v7a`, `x86_64`)
+**Status:** Skipped (omitted per user instruction — build remains `arm64-v8a`).
