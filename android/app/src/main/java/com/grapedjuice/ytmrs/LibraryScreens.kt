@@ -43,8 +43,8 @@ import uniffi.ytm_android_bindings.CollectionTrackItem
 import uniffi.ytm_android_bindings.TrackItem
 
 enum class AppTab(val label: String) {
-    SEARCH("Search"),
     HOME("Home"),
+    SEARCH("Search"),
     LIBRARY("Library"),
 }
 
@@ -129,12 +129,18 @@ fun LibraryScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        SecondaryTabRow(selectedTabIndex = selectedSubTab.ordinal) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             LibrarySubTab.entries.forEach { tab ->
-                Tab(
+                GlassFilterChip(
+                    text = tab.label,
                     selected = selectedSubTab == tab,
                     onClick = { onSelectSubTab(tab) },
-                    text = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
         }
@@ -142,24 +148,44 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
-                FilledTonalButton(
+                Surface(
                     onClick = onCreatePlaylistClick,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    color = YtmPalette.GlassChip,
+                    shape = RoundedCornerShape(16.dp),
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("New playlist")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "New playlist",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = YtmPalette.TextPrimary,
+                        )
+                    }
                 }
             } else {
                 Spacer(Modifier.width(1.dp))
             }
-            IconButton(onClick = onRefreshCurrentTab) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+            IconButton(onClick = onRefreshCurrentTab, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Refresh",
+                    tint = YtmPalette.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -651,10 +677,10 @@ fun LibraryTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) YtmPalette.GlassChip else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
@@ -662,18 +688,18 @@ fun LibraryTrackRow(
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(50.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(YtmPalette.SurfaceElevated),
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) YtmPalette.CoralAccent else YtmPalette.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -682,24 +708,29 @@ fun LibraryTrackRow(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "E",
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = YtmPalette.CanvasBase,
                         modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .background(YtmPalette.TextSecondary, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 4.dp, vertical = 0.5.dp)
                     )
                 }
             }
+            val playText = formatPlayCount(track.plays)
             val meta = buildString {
                 append(track.artists)
-                track.album?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                track.durationSecs?.let { append(" · ${formatDurationSecs(it.toLong())}") }
+                if (playText != null) {
+                    append(" · $playText")
+                } else {
+                    track.album?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                    track.durationSecs?.let { append(" · ${formatDurationSecs(it.toLong())}") }
+                }
             }
             Text(
                 text = meta,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = YtmPalette.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -781,25 +812,25 @@ private fun CardListRow(card: CardItem, onClick: () -> Unit) {
 internal fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .width(132.dp)
+            .width(142.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(4.dp),
+            .clickable(onClick = onClick),
     ) {
         AsyncImage(
             model = card.thumbnailUrl,
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(124.dp)
+                .size(142.dp)
                 .clip(if (card.isRound || card.kind == CardKind.ARTIST) CircleShape else RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(YtmPalette.SurfaceElevated),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = card.title,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
+            color = YtmPalette.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -807,7 +838,7 @@ internal fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
             Text(
                 text = card.subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = YtmPalette.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -824,22 +855,30 @@ private fun PlayShuffleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
             onClick = onPlay,
             enabled = trackCount > 0,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = YtmPalette.CanvasBase,
+            ),
             modifier = Modifier.weight(1f),
         ) {
             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Play")
+            Text("Play", fontWeight = FontWeight.SemiBold)
         }
         FilledTonalButton(
             onClick = onShuffle,
             enabled = trackCount > 0,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = YtmPalette.GlassChip,
+                contentColor = YtmPalette.TextPrimary,
+            ),
             modifier = Modifier.weight(1f),
         ) {
             Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))

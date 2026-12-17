@@ -18,6 +18,7 @@ pub struct TrackResult {
     pub artists: String,
     pub album: Option<String>,
     pub duration_secs: Option<u32>,
+    pub plays: Option<u64>,
     pub thumbnail_url: Option<String>,
     pub is_explicit: bool,
     pub is_video: bool,
@@ -31,6 +32,7 @@ impl TrackResult {
             artists: t.artist_line(),
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration_secs: t.duration,
+            plays: t.plays,
             thumbnail_url: pick_thumb(&t.thumbs, 240).map(|th| th.url.clone()),
             is_explicit: t.explicit,
             is_video: t.has_video(),
@@ -179,7 +181,9 @@ pub struct HomeChip {
 pub struct HomeShelf {
     pub title: String,
     pub strapline: Option<String>,
+    pub is_speed_dial: bool,
     pub is_songs: bool,
+    pub rows: u32,
     pub cards: Vec<CardResult>,
     pub songs: Vec<TrackResult>,
 }
@@ -633,14 +637,18 @@ fn home_shelf_from(s: Shelf) -> HomeShelf {
         ShelfKind::Cards(cards) => HomeShelf {
             title: s.title,
             strapline: s.strapline,
+            is_speed_dial: s.speed_dial,
             is_songs: false,
+            rows: 1,
             cards: cards.iter().map(CardResult::from_card).collect(),
             songs: Vec::new(),
         },
-        ShelfKind::Songs { tracks, .. } => HomeShelf {
+        ShelfKind::Songs { tracks, rows, .. } => HomeShelf {
             title: s.title,
             strapline: s.strapline,
+            is_speed_dial: s.speed_dial,
             is_songs: true,
+            rows: rows.max(1) as u32,
             cards: Vec::new(),
             songs: tracks.iter().map(TrackResult::from_track).collect(),
         },

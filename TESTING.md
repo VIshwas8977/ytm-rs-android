@@ -79,3 +79,15 @@ adb install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 
 ## Task G: Additional ABIs (`armeabi-v7a`, `x86_64`)
 **Status:** Skipped (omitted per user instruction — build remains `arm64-v8a`).
+
+---
+
+## UI Rework (YouTube Music Mobile + ytm-rs Aesthetic)
+**Status:** Built (`cargo check -p ytm-rs`, `cargo check -p ytm-core -p ytm-android-bindings`, `cargo-ndk arm64-v8a`, UniFFI bindings, and `assembleDebug` passed).
+
+**What changed & what to check on your phone:**
+1. Launches on **Home** by default with deep teal-to-AMOLED dark atmospheric backdrop, red Music badge + `"Music"` header, and frosted glass mood chips (`Podcasts`, `Romance`, `Workout`, ...).
+2. **Speed dial / Listen again** (`is_speed_dial`): 3×3 square tile pager with bottom-scrim titles (`>`) and page dots below.
+3. **Song mixes / Quick picks**: horizontal swipeable 4-row track columns with formatted play counts (`453M plays`) and `⋮` menus.
+4. **Bottom navigation**: reordered to **Home | Search | Library**, with translucent glass pills for Library sub-tabs and a rounded search bar.
+5. **Slim Mini-Player + Expanded Now Playing**: top `2.dp` red progress hairline, Prev / Play-Pause / Next, and tapping the mini-player expands the full-screen **Now Playing** overlay with big artwork, seek slider, big white circle Play/Pause, Shuffle/Repeat, Like, Add to playlist, **Up next**, and **Lyrics** triggers.

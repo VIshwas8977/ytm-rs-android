@@ -140,6 +140,7 @@ internal object TrackMediaMapper {
             artists = meta.artist?.toString().orEmpty(),
             album = extras?.getString(EXTRA_ALBUM) ?: meta.albumTitle?.toString(),
             durationSecs = if (durationRaw >= 0) durationRaw.toUInt() else null,
+            plays = null,
             thumbnailUrl = extras?.getString(EXTRA_THUMB_URL) ?: meta.artworkUri?.toString(),
             isExplicit = extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
             isVideo = extras?.getBoolean(EXTRA_IS_VIDEO, false) ?: false,

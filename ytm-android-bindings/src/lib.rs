@@ -25,6 +25,7 @@ pub struct TrackItem {
     pub artists: String,
     pub album: Option<String>,
     pub duration_secs: Option<u32>,
+    pub plays: Option<u64>,
     pub thumbnail_url: Option<String>,
     pub is_explicit: bool,
     pub is_video: bool,
@@ -38,6 +39,7 @@ impl From<ytm_core::client::TrackResult> for TrackItem {
             artists: t.artists,
             album: t.album,
             duration_secs: t.duration_secs,
+            plays: t.plays,
             thumbnail_url: t.thumbnail_url,
             is_explicit: t.is_explicit,
             is_video: t.is_video,
@@ -225,7 +227,9 @@ pub struct HomeChipItem {
 pub struct HomeShelfItem {
     pub title: String,
     pub strapline: Option<String>,
+    pub is_speed_dial: bool,
     pub is_songs: bool,
+    pub rows: u32,
     pub cards: Vec<CardItem>,
     pub songs: Vec<TrackItem>,
 }
@@ -334,7 +338,9 @@ impl From<ytm_core::client::HomeFeedPage> for HomeFeedInfo {
                 .map(|s| HomeShelfItem {
                     title: s.title,
                     strapline: s.strapline,
+                    is_speed_dial: s.is_speed_dial,
                     is_songs: s.is_songs,
+                    rows: s.rows,
                     cards: s.cards.into_iter().map(Into::into).collect(),
                     songs: s.songs.into_iter().map(Into::into).collect(),
                 })

@@ -19,7 +19,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,7 +120,8 @@ data class PlayerUiState(
     val showLoginWebView: Boolean = false,
     val showAccountDialog: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
-    val currentTab: AppTab = AppTab.SEARCH,
+    val currentTab: AppTab = AppTab.HOME,
+    val showNowPlaying: Boolean = false,
     val libraryTab: LibrarySubTab = LibrarySubTab.PLAYLISTS,
     val playlistsState: LibrarySectionState<List<CardItem>> = LibrarySectionState(),
     val likedState: LibrarySectionState<CollectionDetailInfo> = LibrarySectionState(),
@@ -223,6 +230,7 @@ class MainViewModel(
             if (savedAccount != null) {
                 _state.update { it.copy(account = savedAccount) }
             }
+            ensureHomeLoaded(force = false)
         }
 
         viewModelScope.launch {
@@ -650,6 +658,7 @@ class MainViewModel(
                     artists = card.subtitle,
                     album = null,
                     durationSecs = null,
+                    plays = null,
                     thumbnailUrl = card.thumbnailUrl,
                     isExplicit = false,
                     isVideo = false,
@@ -1147,6 +1156,16 @@ class MainViewModel(
         _state.update { it.copy(showLyricsSheet = false) }
     }
 
+    fun openNowPlaying() {
+        if (_state.value.currentTrack != null) {
+            _state.update { it.copy(showNowPlaying = true) }
+        }
+    }
+
+    fun dismissNowPlaying() {
+        _state.update { it.copy(showNowPlaying = false) }
+    }
+
     fun retryLyrics() {
         val track = _state.value.currentTrack ?: return
         loadLyricsForTrack(track, force = true)
@@ -1441,20 +1460,10 @@ class MainActivity : ComponentActivity() {
         handleSearchIntent(intent)
 
         setContent {
-            val darkColors = darkColorScheme(
-                primary = Color(0xFFFF4E45),
-                onPrimary = Color.White,
-                background = Color(0xFF0E0E11),
-                surface = Color(0xFF18181D),
-                surfaceVariant = Color(0xFF23232A),
-                onBackground = Color(0xFFF3F3F6),
-                onSurface = Color(0xFFF3F3F6),
-                onSurfaceVariant = Color(0xFFA0A0AE),
-            )
-            MaterialTheme(colorScheme = darkColors) {
+            MaterialTheme(colorScheme = YtmDarkColorScheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = YtmPalette.CanvasBase,
                 ) {
                     YtmScreen(
                         viewModel = viewModel,
@@ -1478,6 +1487,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleSearchIntent(intent: Intent?) {
         intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
+            viewModel.selectTab(AppTab.SEARCH)
             viewModel.updateQuery(q)
             viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
         }
@@ -1529,8 +1539,11 @@ fun YtmScreen(
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
 
-    BackHandler(enabled = state.detailStack.isNotEmpty()) {
-        viewModel.popDetail()
+    BackHandler(enabled = state.showNowPlaying || state.detailStack.isNotEmpty()) {
+        when {
+            state.showNowPlaying -> viewModel.dismissNowPlaying()
+            state.detailStack.isNotEmpty() -> viewModel.popDetail()
+        }
     }
 
     if (state.showLoginWebView) {
@@ -1660,286 +1673,409 @@ fun YtmScreen(
         )
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                state.currentTrack?.let { track ->
-                    MiniPlayerBar(
-                        track = track,
-                        isPlaying = state.isPlaying,
-                        isLoading = state.isResolvingStream || state.isBuffering,
-                        positionMs = state.positionMs,
-                        durationMs = state.durationMs,
-                        statusNote = state.statusNote,
-                        canRate = state.account != null,
-                        isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
-                        queueCount = state.queue.size,
-                        onOpenLyrics = viewModel::openLyricsSheet,
-                        onOpenQueue = viewModel::openQueueSheet,
-                        onToggleLike = viewModel::toggleCurrentTrackLike,
-                        onTogglePlayPause = viewModel::togglePlayPause,
-                        onPrevious = viewModel::skipPrevious,
-                        onNext = viewModel::skipNext,
-                        onSeek = viewModel::seekTo,
-                    )
-                }
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
-                        onClick = { viewModel.selectTab(AppTab.SEARCH) },
-                        icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                        label = { Text("Search") },
-                    )
-                    NavigationBarItem(
-                        selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
-                        onClick = { viewModel.selectTab(AppTab.HOME) },
-                        icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                        label = { Text("Home") },
-                    )
-                    NavigationBarItem(
-                        selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
-                        onClick = { viewModel.selectTab(AppTab.LIBRARY) },
-                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
-                        label = { Text("Library") },
-                    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(YtmPalette.AtmosphericBackground)
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    state.currentTrack?.let { track ->
+                        MiniPlayerBar(
+                            track = track,
+                            isPlaying = state.isPlaying,
+                            isLoading = state.isResolvingStream || state.isBuffering,
+                            positionMs = state.positionMs,
+                            durationMs = state.durationMs,
+                            onExpandPlayer = viewModel::openNowPlaying,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onPrevious = viewModel::skipPrevious,
+                            onNext = viewModel::skipNext,
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = YtmPalette.Hairline)
+                    NavigationBar(containerColor = YtmPalette.NavBar) {
+                        NavigationBarItem(
+                            selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
+                            onClick = { viewModel.selectTab(AppTab.HOME) },
+                            icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                            label = { Text("Home") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = Color.White,
+                                indicatorColor = Color.Transparent,
+                                unselectedIconColor = YtmPalette.TextSecondary,
+                                unselectedTextColor = YtmPalette.TextSecondary,
+                            ),
+                        )
+                        NavigationBarItem(
+                            selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
+                            onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                            icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                            label = { Text("Search") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = Color.White,
+                                indicatorColor = Color.Transparent,
+                                unselectedIconColor = YtmPalette.TextSecondary,
+                                unselectedTextColor = YtmPalette.TextSecondary,
+                            ),
+                        )
+                        NavigationBarItem(
+                            selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
+                            onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                            icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
+                            label = { Text("Library") },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = Color.White,
+                                indicatorColor = Color.Transparent,
+                                unselectedIconColor = YtmPalette.TextSecondary,
+                                unselectedTextColor = YtmPalette.TextSecondary,
+                            ),
+                        )
+                    }
                 }
             }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            Row(
+        ) { padding ->
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .fillMaxSize()
+                    .padding(padding)
             ) {
-                Text(
-                    text = "ytm-rs",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                AccountPill(
-                    account = state.account,
-                    isSigningIn = state.isSigningIn,
-                    onSignInClick = viewModel::openLogin,
-                    onAccountClick = viewModel::openAccountDialog,
-                )
-            }
-
-            if (state.isSigningIn || state.detailLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
-            if (!state.notificationPermissionGranted) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.clickable { viewModel.selectTab(AppTab.HOME) },
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.NotificationsOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Allow notifications for lock-screen & background playback controls",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onRequestNotifications) {
-                            Text("Allow")
-                        }
-                    }
-                }
-            }
-
-            state.error?.let { err ->
-                Surface(
-                    color = Color(0xFF3A1818),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = err,
-                        color = Color(0xFFFFB4AB),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-
-            when (val topDetail = state.detailStack.lastOrNull()) {
-                is DetailPage.Collection -> CollectionDetailScreen(
-                    detail = topDetail.detail,
-                    currentTrackId = state.currentTrack?.id,
-                    isLoading = state.detailLoading,
-                    isLoadingMore = state.isLoadingMorePlaylist,
-                    error = state.detailError,
-                    onBack = viewModel::popDetail,
-                    onPlayTracks = viewModel::playTrackList,
-                    onShuffleTracks = viewModel::shuffleTrackList,
-                    onPlayNext = viewModel::playNext,
-                    onAddToQueue = viewModel::addToQueue,
-                    onLoadMore = viewModel::loadMoreCollectionDetail,
-                    onEditPlaylist = { viewModel.openEditPlaylist(topDetail.detail) },
-                    onDeletePlaylist = { viewModel.requestDeletePlaylist(topDetail.detail) },
-                    onSaveCollection = viewModel::toggleSaveCollection,
-                    onAddToPlaylist = viewModel::openAddToPlaylist,
-                    onRemoveFromPlaylist = { item ->
-                        viewModel.removeTrackFromPlaylist(topDetail.detail, item)
-                    },
-                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
-                )
-
-                is DetailPage.Artist -> ArtistDetailScreen(
-                    detail = topDetail.detail,
-                    currentTrackId = state.currentTrack?.id,
-                    isLoading = state.detailLoading,
-                    isSignedIn = state.account != null,
-                    onBack = viewModel::popDetail,
-                    onToggleSubscribe = viewModel::toggleSubscribeArtist,
-                    onPlayTracks = viewModel::playTrackList,
-                    onShuffleTracks = viewModel::shuffleTrackList,
-                    onPlayNext = viewModel::playNext,
-                    onAddToQueue = viewModel::addToQueue,
-                    onOpenCard = viewModel::openCard,
-                    onAddToPlaylist = viewModel::openAddToPlaylist,
-                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
-                )
-
-                null -> when (state.currentTab) {
-                    AppTab.SEARCH -> Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(YtmPalette.RedAccent),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            OutlinedTextField(
-                                value = state.query,
-                                onValueChange = viewModel::updateQuery,
-                                modifier = Modifier.weight(1f),
-                                placeholder = { Text("Search songs on YouTube Music") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    keyboard?.hide()
-                                    viewModel.search()
-                                }),
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
                             )
-                            FilledIconButton(
-                                onClick = {
-                                    keyboard?.hide()
-                                    viewModel.search()
-                                },
-                                modifier = Modifier.size(52.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Icon(Icons.Default.Search, contentDescription = "Search")
-                            }
                         }
-
-                        if (state.isSearching) {
-                            Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-
-                        if (state.results.isEmpty() && !state.isSearching) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
+                        Text(
+                            text = "Music",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            color = YtmPalette.TextPrimary,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (state.currentTab != AppTab.SEARCH || state.detailStack.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                                modifier = Modifier.size(36.dp),
                             ) {
-                                Text(
-                                    text = state.statusNote ?: "Search for any song to play",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search",
+                                    tint = YtmPalette.TextPrimary,
                                 )
                             }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                contentPadding = PaddingValues(bottom = 16.dp)
-                            ) {
-                                items(state.results, key = { it.id }) { track ->
-                                    val active = state.currentTrack?.id == track.id
-                                    LibraryTrackRow(
-                                        track = track,
-                                        active = active,
-                                        onClick = { viewModel.playTrack(track) },
-                                        menuActions = listOf(
-                                            TrackMenuAction("Play next") { viewModel.playNext(track) },
-                                            TrackMenuAction("Add to queue") { viewModel.addToQueue(track) },
-                                            TrackMenuAction("Like song") { viewModel.setTrackLike(track, true) },
-                                            TrackMenuAction("Add to playlist") { viewModel.openAddToPlaylist(track) },
-                                        ),
-                                    )
-                                }
+                        }
+                        AccountPill(
+                            account = state.account,
+                            isSigningIn = state.isSigningIn,
+                            onSignInClick = viewModel::openLogin,
+                            onAccountClick = viewModel::openAccountDialog,
+                        )
+                    }
+                }
+
+                if (state.isSigningIn || state.detailLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color.White,
+                        trackColor = YtmPalette.GlassChip,
+                    )
+                }
+
+                if (!state.notificationPermissionGranted) {
+                    Surface(
+                        color = YtmPalette.GlassChip,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = null,
+                                tint = YtmPalette.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Allow notifications for lock-screen & background controls",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onRequestNotifications) {
+                                Text("Allow")
                             }
                         }
                     }
+                }
 
-                    AppTab.HOME -> HomeScreen(
-                        state = state.homeState,
-                        currentTrackId = state.currentTrack?.id,
-                        onSelectChip = viewModel::selectHomeChip,
-                        onRefresh = viewModel::refreshHome,
-                        onLoadMore = viewModel::loadMoreHome,
-                        onOpenCard = viewModel::openCard,
-                        onPlayTracks = { tracks, idx -> viewModel.playTrackList(tracks, idx) },
-                        onPlayNext = viewModel::playNext,
-                        onAddToQueue = viewModel::addToQueue,
-                        onAddToPlaylist = viewModel::openAddToPlaylist,
-                        onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
-                    )
+                state.error?.let { err ->
+                    Surface(
+                        color = Color(0xFF3A1818),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = err,
+                            color = Color(0xFFFFB4AB),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
 
-                    AppTab.LIBRARY -> LibraryScreen(
-                        isSignedIn = state.account != null,
-                        selectedSubTab = state.libraryTab,
-                        playlistsState = state.playlistsState,
-                        likedState = state.likedState,
-                        albumsState = state.albumsState,
-                        artistsState = state.artistsState,
+                when (val topDetail = state.detailStack.lastOrNull()) {
+                    is DetailPage.Collection -> CollectionDetailScreen(
+                        detail = topDetail.detail,
                         currentTrackId = state.currentTrack?.id,
-                        isLoadingMoreLiked = state.isLoadingMoreLiked,
-                        onSelectSubTab = viewModel::selectLibrarySubTab,
-                        onRefreshCurrentTab = viewModel::refreshCurrentLibraryTab,
-                        onSignInClick = viewModel::openLogin,
-                        onCreatePlaylistClick = { viewModel.openCreatePlaylistDialog() },
-                        onOpenCard = viewModel::openCard,
+                        isLoading = state.detailLoading,
+                        isLoadingMore = state.isLoadingMorePlaylist,
+                        error = state.detailError,
+                        onBack = viewModel::popDetail,
                         onPlayTracks = viewModel::playTrackList,
                         onShuffleTracks = viewModel::shuffleTrackList,
                         onPlayNext = viewModel::playNext,
                         onAddToQueue = viewModel::addToQueue,
-                        onLoadMoreLiked = viewModel::loadMoreLiked,
+                        onLoadMore = viewModel::loadMoreCollectionDetail,
+                        onEditPlaylist = { viewModel.openEditPlaylist(topDetail.detail) },
+                        onDeletePlaylist = { viewModel.requestDeletePlaylist(topDetail.detail) },
+                        onSaveCollection = viewModel::toggleSaveCollection,
                         onAddToPlaylist = viewModel::openAddToPlaylist,
-                        onToggleLike = viewModel::setTrackLike,
+                        onRemoveFromPlaylist = { item ->
+                            viewModel.removeTrackFromPlaylist(topDetail.detail, item)
+                        },
+                        onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
                     )
+
+                    is DetailPage.Artist -> ArtistDetailScreen(
+                        detail = topDetail.detail,
+                        currentTrackId = state.currentTrack?.id,
+                        isLoading = state.detailLoading,
+                        isSignedIn = state.account != null,
+                        onBack = viewModel::popDetail,
+                        onToggleSubscribe = viewModel::toggleSubscribeArtist,
+                        onPlayTracks = viewModel::playTrackList,
+                        onShuffleTracks = viewModel::shuffleTrackList,
+                        onPlayNext = viewModel::playNext,
+                        onAddToQueue = viewModel::addToQueue,
+                        onOpenCard = viewModel::openCard,
+                        onAddToPlaylist = viewModel::openAddToPlaylist,
+                        onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                    )
+
+                    null -> when (state.currentTab) {
+                        AppTab.HOME -> HomeScreen(
+                            state = state.homeState,
+                            currentTrackId = state.currentTrack?.id,
+                            onSelectChip = viewModel::selectHomeChip,
+                            onRefresh = viewModel::refreshHome,
+                            onLoadMore = viewModel::loadMoreHome,
+                            onOpenCard = viewModel::openCard,
+                            onPlayTracks = { tracks, idx -> viewModel.playTrackList(tracks, idx) },
+                            onPlayNext = viewModel::playNext,
+                            onAddToQueue = viewModel::addToQueue,
+                            onAddToPlaylist = viewModel::openAddToPlaylist,
+                            onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                        )
+
+                        AppTab.SEARCH -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Spacer(Modifier.height(4.dp))
+                            Surface(
+                                color = YtmPalette.GlassChip,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, YtmPalette.GlassChipBorder, RoundedCornerShape(24.dp)),
+                            ) {
+                                TextField(
+                                    value = state.query,
+                                    onValueChange = viewModel::updateQuery,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = {
+                                        Text(
+                                            "Search songs, albums, artists",
+                                            color = YtmPalette.TextSecondary,
+                                        )
+                                    },
+                                    singleLine = true,
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Search,
+                                            contentDescription = "Search",
+                                            tint = YtmPalette.TextSecondary,
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (state.query.isNotEmpty()) {
+                                            IconButton(onClick = { viewModel.updateQuery("") }) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Clear",
+                                                    tint = YtmPalette.TextSecondary,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                        focusedTextColor = YtmPalette.TextPrimary,
+                                        unfocusedTextColor = YtmPalette.TextPrimary,
+                                    ),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        keyboard?.hide()
+                                        viewModel.search()
+                                    }),
+                                )
+                            }
+
+                            if (state.isSearching) {
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color.White,
+                                    trackColor = YtmPalette.GlassChip,
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            if (state.results.isEmpty() && !state.isSearching) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = state.statusNote ?: "Search for any song to play",
+                                        color = YtmPalette.TextSecondary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    contentPadding = PaddingValues(bottom = 16.dp)
+                                ) {
+                                    items(state.results, key = { it.id }) { track ->
+                                        val active = state.currentTrack?.id == track.id
+                                        LibraryTrackRow(
+                                            track = track,
+                                            active = active,
+                                            onClick = { viewModel.playTrack(track) },
+                                            menuActions = listOf(
+                                                TrackMenuAction("Play next") { viewModel.playNext(track) },
+                                                TrackMenuAction("Add to queue") { viewModel.addToQueue(track) },
+                                                TrackMenuAction("Like song") { viewModel.setTrackLike(track, true) },
+                                                TrackMenuAction("Add to playlist") { viewModel.openAddToPlaylist(track) },
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AppTab.LIBRARY -> LibraryScreen(
+                            isSignedIn = state.account != null,
+                            selectedSubTab = state.libraryTab,
+                            playlistsState = state.playlistsState,
+                            likedState = state.likedState,
+                            albumsState = state.albumsState,
+                            artistsState = state.artistsState,
+                            currentTrackId = state.currentTrack?.id,
+                            isLoadingMoreLiked = state.isLoadingMoreLiked,
+                            onSelectSubTab = viewModel::selectLibrarySubTab,
+                            onRefreshCurrentTab = viewModel::refreshCurrentLibraryTab,
+                            onSignInClick = viewModel::openLogin,
+                            onCreatePlaylistClick = { viewModel.openCreatePlaylistDialog() },
+                            onOpenCard = viewModel::openCard,
+                            onPlayTracks = viewModel::playTrackList,
+                            onShuffleTracks = viewModel::shuffleTrackList,
+                            onPlayNext = viewModel::playNext,
+                            onAddToQueue = viewModel::addToQueue,
+                            onLoadMoreLiked = viewModel::loadMoreLiked,
+                            onAddToPlaylist = viewModel::openAddToPlaylist,
+                            onToggleLike = viewModel::setTrackLike,
+                        )
+                    }
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = state.showNowPlaying && state.currentTrack != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        ) {
+            state.currentTrack?.let { track ->
+                NowPlayingOverlay(
+                    track = track,
+                    isPlaying = state.isPlaying,
+                    isLoading = state.isResolvingStream || state.isBuffering,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    statusNote = state.statusNote,
+                    canRate = state.account != null,
+                    isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    queueCount = state.queue.size,
+                    onDismiss = viewModel::dismissNowPlaying,
+                    onToggleLike = viewModel::toggleCurrentTrackLike,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onPrevious = viewModel::skipPrevious,
+                    onNext = viewModel::skipNext,
+                    onSeek = viewModel::seekTo,
+                    onToggleShuffle = viewModel::toggleShuffleMode,
+                    onToggleRepeat = viewModel::toggleRepeatMode,
+                    onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
+                    onOpenQueue = viewModel::openQueueSheet,
+                    onOpenLyrics = viewModel::openLyricsSheet,
+                )
             }
         }
     }
@@ -2142,141 +2278,97 @@ private fun MiniPlayerBar(
     isLoading: Boolean,
     positionMs: Long,
     durationMs: Long,
-    statusNote: String?,
-    canRate: Boolean,
-    isLiked: Boolean,
-    queueCount: Int,
-    onOpenLyrics: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onToggleLike: () -> Unit,
+    onExpandPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        modifier = Modifier.fillMaxWidth()
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(YtmPalette.MiniPlayer)
+            .clickable(onClick = onExpandPlayer),
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(Color.White.copy(alpha = 0.14f))
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenQueue)
-            ) {
-                AsyncImage(
-                    model = track.thumbnailUrl,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .fillMaxWidth(progress)
+                    .fillMaxHeight()
+                    .background(YtmPalette.RedAccent)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            AsyncImage(
+                model = track.thumbnailUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(YtmPalette.SurfaceElevated),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YtmPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = statusNote?.let { "${track.artists} · $it" } ?: track.artists,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (canRate) {
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (isLiked) "Unlike" else "Like",
-                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = onPrevious, modifier = Modifier.size(36.dp)) {
+                Text(
+                    text = track.artists,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = YtmPalette.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onPrevious, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.Default.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = YtmPalette.TextPrimary,
+                )
+            }
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier
+                        .padding(7.dp)
+                        .size(24.dp),
+                    strokeWidth = 2.5.dp,
+                )
+            } else {
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous",
-                    )
-                }
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(6.dp)
-                            .size(24.dp),
-                        strokeWidth = 2.5.dp,
-                    )
-                } else {
-                    IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                        )
-                    }
-                }
-                IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next",
-                    )
-                }
-                IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Lyrics,
-                        contentDescription = "Lyrics",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onOpenQueue, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Queue ($queueCount)",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
                     )
                 }
             }
-
-            if (durationMs > 0L) {
-                var dragging by remember { mutableStateOf<Float?>(null) }
-                val progress = dragging ?: (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                Slider(
-                    value = progress,
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = {
-                        dragging?.let { onSeek((it * durationMs).toLong()) }
-                        dragging = null
-                    },
-                    modifier = Modifier.fillMaxWidth()
+            IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "Next",
+                    tint = YtmPalette.TextPrimary,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatSecs(positionMs / 1000),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = formatSecs(durationMs / 1000),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
     }

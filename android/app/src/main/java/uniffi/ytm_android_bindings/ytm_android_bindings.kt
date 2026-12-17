@@ -2457,7 +2457,9 @@ public object FfiConverterTypeHomeFeedInfo: FfiConverterRustBuffer<HomeFeedInfo>
 data class HomeShelfItem (
     var `title`: kotlin.String, 
     var `strapline`: kotlin.String?, 
+    var `isSpeedDial`: kotlin.Boolean, 
     var `isSongs`: kotlin.Boolean, 
+    var `rows`: kotlin.UInt, 
     var `cards`: List<CardItem>, 
     var `songs`: List<TrackItem>
 ) {
@@ -2474,6 +2476,8 @@ public object FfiConverterTypeHomeShelfItem: FfiConverterRustBuffer<HomeShelfIte
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
             FfiConverterSequenceTypeCardItem.read(buf),
             FfiConverterSequenceTypeTrackItem.read(buf),
         )
@@ -2482,7 +2486,9 @@ public object FfiConverterTypeHomeShelfItem: FfiConverterRustBuffer<HomeShelfIte
     override fun allocationSize(value: HomeShelfItem) = (
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterOptionalString.allocationSize(value.`strapline`) +
+            FfiConverterBoolean.allocationSize(value.`isSpeedDial`) +
             FfiConverterBoolean.allocationSize(value.`isSongs`) +
+            FfiConverterUInt.allocationSize(value.`rows`) +
             FfiConverterSequenceTypeCardItem.allocationSize(value.`cards`) +
             FfiConverterSequenceTypeTrackItem.allocationSize(value.`songs`)
     )
@@ -2490,7 +2496,9 @@ public object FfiConverterTypeHomeShelfItem: FfiConverterRustBuffer<HomeShelfIte
     override fun write(value: HomeShelfItem, buf: ByteBuffer) {
             FfiConverterString.write(value.`title`, buf)
             FfiConverterOptionalString.write(value.`strapline`, buf)
+            FfiConverterBoolean.write(value.`isSpeedDial`, buf)
             FfiConverterBoolean.write(value.`isSongs`, buf)
+            FfiConverterUInt.write(value.`rows`, buf)
             FfiConverterSequenceTypeCardItem.write(value.`cards`, buf)
             FfiConverterSequenceTypeTrackItem.write(value.`songs`, buf)
     }
@@ -2716,6 +2724,7 @@ data class TrackItem (
     var `artists`: kotlin.String, 
     var `album`: kotlin.String?, 
     var `durationSecs`: kotlin.UInt?, 
+    var `plays`: kotlin.ULong?, 
     var `thumbnailUrl`: kotlin.String?, 
     var `isExplicit`: kotlin.Boolean, 
     var `isVideo`: kotlin.Boolean
@@ -2735,6 +2744,7 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -2747,6 +2757,7 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.allocationSize(value.`artists`) +
             FfiConverterOptionalString.allocationSize(value.`album`) +
             FfiConverterOptionalUInt.allocationSize(value.`durationSecs`) +
+            FfiConverterOptionalULong.allocationSize(value.`plays`) +
             FfiConverterOptionalString.allocationSize(value.`thumbnailUrl`) +
             FfiConverterBoolean.allocationSize(value.`isExplicit`) +
             FfiConverterBoolean.allocationSize(value.`isVideo`)
@@ -2758,6 +2769,7 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.write(value.`artists`, buf)
             FfiConverterOptionalString.write(value.`album`, buf)
             FfiConverterOptionalUInt.write(value.`durationSecs`, buf)
+            FfiConverterOptionalULong.write(value.`plays`, buf)
             FfiConverterOptionalString.write(value.`thumbnailUrl`, buf)
             FfiConverterBoolean.write(value.`isExplicit`, buf)
             FfiConverterBoolean.write(value.`isVideo`, buf)
