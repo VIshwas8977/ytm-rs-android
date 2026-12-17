@@ -330,18 +330,19 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player == null ||
-            !player.playWhenReady ||
-            player.mediaItemCount == 0 ||
-            player.playbackState == Player.STATE_ENDED
-        ) {
-            stopSelf()
+        mediaSession?.player?.run {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
         }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
+        PlaybackSettingsBus.onAudioSettingsChanged = null
         mediaSession?.run {
+            player.stop()
             player.release()
             release()
             mediaSession = null

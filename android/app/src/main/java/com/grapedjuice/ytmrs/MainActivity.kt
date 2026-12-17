@@ -249,7 +249,7 @@ class MainViewModel(
 
         viewModelScope.launch {
             while (true) {
-                delay(if (_state.value.showLyricsSheet) 50 else 350)
+                delay(350)
                 val mc = controller
                 if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
                     _state.update {
@@ -1159,6 +1159,19 @@ class MainViewModel(
         }
     }
 
+    fun currentPlaybackPositionMs(): Long {
+        return controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+    }
+
+    fun stopPlaybackAndClear() {
+        controller?.run {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
+        }
+        PlaybackSkipBridge.onSkipRequested = null
+    }
+
     fun openQueueSheet() {
         _state.update { it.copy(showQueueSheet = true) }
     }
@@ -1554,6 +1567,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.setNotificationPermissionGranted(hasNotificationPermission(this))
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) {
+            viewModel.stopPlaybackAndClear()
+            stopService(Intent(this, PlaybackService::class.java))
+        }
+        super.onDestroy()
     }
 
     private fun handleSearchIntent(intent: Intent?) {
@@ -2192,6 +2213,7 @@ fun YtmScreen(
                 track = state.currentTrack,
                 lyricsState = state.lyricsState,
                 positionMs = state.positionMs,
+                readLivePositionMs = viewModel::currentPlaybackPositionMs,
                 durationMs = state.durationMs,
                 isPlaying = state.isPlaying,
                 isLoadingPlayback = state.isResolvingStream || state.isBuffering,

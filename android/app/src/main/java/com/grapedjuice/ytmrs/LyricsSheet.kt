@@ -1,5 +1,8 @@
 package com.grapedjuice.ytmrs
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -34,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +47,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import uniffi.ytm_android_bindings.LyricsLineItem
 import uniffi.ytm_android_bindings.LyricsSourceItem
@@ -61,6 +67,7 @@ fun AppleMusicLyricsOverlay(
     track: TrackItem?,
     lyricsState: LyricsUiState,
     positionMs: Long,
+    readLivePositionMs: () -> Long,
     durationMs: Long,
     isPlaying: Boolean,
     isLoadingPlayback: Boolean,
@@ -74,6 +81,73 @@ fun AppleMusicLyricsOverlay(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    // Request 120 Hz when supported by the panel (falls back to 60 Hz automatically).
+    DisposableEffect(view, context) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        var prevModeId: Int? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window != null) {
+            val display = context.display
+            val curMode = display?.mode
+            val best120Or60 = if (curMode != null) {
+                display.supportedModes
+                    .filter {
+                        it.physicalWidth == curMode.physicalWidth &&
+                            it.physicalHeight == curMode.physicalHeight &&
+                            it.refreshRate <= 120.5f
+                    }
+                    .maxByOrNull { it.refreshRate }
+            } else {
+                null
+            }
+            if (best120Or60 != null && best120Or60.refreshRate >= 90f) {
+                val attrs = window.attributes
+                prevModeId = attrs.preferredDisplayModeId
+                attrs.preferredDisplayModeId = best120Or60.modeId
+                window.attributes = attrs
+            }
+        }
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window != null && prevModeId != null) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = prevModeId
+                window.attributes = attrs
+            }
+        }
+    }
+
+    var livePositionMs by remember(track?.id) { mutableLongStateOf(positionMs) }
+    LaunchedEffect(positionMs) {
+        if (abs(livePositionMs - positionMs) > 250L || !isPlaying) {
+            livePositionMs = positionMs
+        }
+    }
+    LaunchedEffect(isPlaying, track?.id) {
+        if (!isPlaying) {
+            livePositionMs = readLivePositionMs()
+            return@LaunchedEffect
+        }
+        val supports120Hz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            (context.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f) >= 90f
+        } else {
+            @Suppress("DEPRECATION")
+            (view.display?.refreshRate ?: 60f) >= 90f
+        }
+        val minFrameIntervalNs = if (supports120Hz) 0L else 16_000_000L
+        var lastDispatchNs = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (minFrameIntervalNs == 0L || frameNanos - lastDispatchNs >= minFrameIntervalNs) {
+                    lastDispatchNs = frameNanos
+                    livePositionMs = readLivePositionMs()
+                }
+            }
+        }
+    }
+
     val bestSource: LyricsSourceItem? = remember(lyricsState.data) {
         val sources = lyricsState.data?.sources.orEmpty()
         sources.firstOrNull { it.sync == LyricsSyncModeValue.WORD }
@@ -201,11 +275,14 @@ fun AppleMusicLyricsOverlay(
                 else -> {
                     AppleMusicLyricsBody(
                         source = bestSource,
-                        positionMs = positionMs,
+                        positionMs = livePositionMs,
                         focusBlurEnabled = focusBlurEnabled,
                         karaokeWordSyncEnabled = karaokeWordSyncEnabled,
                         lyricsSize = lyricsSize,
-                        onSeekTo = onSeekTo,
+                        onSeekTo = { target ->
+                            livePositionMs = target
+                            onSeekTo(target)
+                        },
                     )
                 }
             }
@@ -243,14 +320,18 @@ fun AppleMusicLyricsOverlay(
         ) {
             var dragging by remember(track?.id) { mutableStateOf<Float?>(null) }
             val safeDur = durationMs.coerceAtLeast(1L)
-            val progress = dragging ?: (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+            val progress = dragging ?: (livePositionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
 
             Slider(
                 value = progress,
                 enabled = durationMs > 0L,
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
-                    dragging?.let { onSeekTo((it * durationMs).toLong()) }
+                    dragging?.let {
+                        val target = (it * durationMs).toLong()
+                        livePositionMs = target
+                        onSeekTo(target)
+                    }
                     dragging = null
                 },
                 colors = SliderDefaults.colors(
@@ -264,7 +345,7 @@ fun AppleMusicLyricsOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val shownPos = dragging?.let { (it * durationMs).toLong() } ?: positionMs
+                val shownPos = dragging?.let { (it * durationMs).toLong() } ?: livePositionMs
                 Text(
                     text = formatTrackSecs(shownPos / 1000L),
                     style = MaterialTheme.typography.labelSmall,
@@ -569,4 +650,10 @@ private fun partAlpha(posMs: Int, startMs: Int, durMs: Int): Float {
     if (durMs <= 0) return 1.0f
     val fraction = ((posMs - startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
     return 0.36f + 0.64f * fraction
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
