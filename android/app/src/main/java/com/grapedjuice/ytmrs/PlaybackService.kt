@@ -14,7 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -22,8 +22,12 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import uniffi.ytm_android_bindings.TrackItem
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal data class StreamRequestHeaders(
     val userAgent: String,
@@ -165,6 +169,10 @@ internal object TrackMediaMapper {
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private val prefetchExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var lastPrefetchedId: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -176,11 +184,20 @@ class PlaybackService : MediaSessionService() {
         notificationProvider.setSmallIcon(R.drawable.ic_music_note)
         setMediaNotificationProvider(notificationProvider)
 
-        val okHttpClient = OkHttpClient.Builder().build()
-        val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        }
+        val okHttpClient = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+        val rangedNetworkFactory = GooglevideoRangedDataSource.Factory(okHttpClient)
         val appContext = applicationContext
         DownloadsStore.ensureLoaded(appContext)
-        val upstreamDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+        val upstreamDataSourceFactory = DefaultDataSource.Factory(appContext, rangedNetworkFactory)
         val resolvingDataSourceFactory = ResolvingDataSource.Factory(upstreamDataSourceFactory) { dataSpec ->
             if (dataSpec.uri.scheme == TrackMediaMapper.YTMRS_SCHEME &&
                 dataSpec.uri.host == TrackMediaMapper.YTMRS_TRACK_HOST
@@ -213,6 +230,15 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 350,
+                /* bufferForPlaybackAfterRebufferMs = */ 900,
+            )
+            .build()
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -220,10 +246,37 @@ class PlaybackService : MediaSessionService() {
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        fun scheduleNextTrackPrefetch(player: ExoPlayer) {
+            val nextIdx = player.nextMediaItemIndex
+            if (nextIdx == C.INDEX_UNSET) return
+            val nextId = player.getMediaItemAt(nextIdx).mediaId.takeIf { it.isNotBlank() } ?: return
+            if (nextId == lastPrefetchedId) return
+            lastPrefetchedId = nextId
+
+            prefetchExecutor.execute {
+                if (DownloadsStore.findPlayableLocalUri(appContext, nextId) != null) return@execute
+                val info = ResolvedStreamCache.getValid(nextId) ?: runCatching {
+                    AppBridge.get(appContext).resolveStream(nextId).also { resolved ->
+                        ResolvedStreamCache.put(nextId, resolved)
+                        StreamHeaderRegistry.put(resolved.url, resolved.userAgent, resolved.headers)
+                    }
+                }.getOrNull() ?: return@execute
+
+                GooglevideoRangedDataSource.warmFirstBlockAsync(
+                    okHttpClient = okHttpClient,
+                    url = info.url,
+                    userAgent = info.userAgent,
+                    headers = info.headers,
+                    totalLength = null,
+                )
+            }
+        }
 
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         fun applyAudioSettings(player: ExoPlayer) {
@@ -243,11 +296,13 @@ class PlaybackService : MediaSessionService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 applyAudioSettings(exoPlayer)
+                scheduleNextTrackPrefetch(exoPlayer)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     applyAudioSettings(exoPlayer)
+                    scheduleNextTrackPrefetch(exoPlayer)
                 }
             }
 
@@ -357,6 +412,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackSettingsBus.onAudioSettingsChanged = null
+        prefetchExecutor.shutdownNow()
         mediaSession?.run {
             player.stop()
             player.release()

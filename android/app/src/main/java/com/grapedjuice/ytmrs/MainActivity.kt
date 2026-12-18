@@ -2037,58 +2037,36 @@ class MainViewModel(
                 activeTrackList = listOf(track)
             }
         }
+        val mediaItem = TrackMediaMapper.buildQueuedMediaItem(track)
+        val initialDurationMs = (track.durationSecs?.toLong() ?: 0L) * 1000L
         viewModelScope.launch {
             _state.update {
                 it.copy(
                     currentTrack = track,
                     currentTrackRating = TrackRatingValue.UNKNOWN,
-                    isResolvingStream = true,
+                    durationMs = initialDurationMs,
+                    isResolvingStream = false,
                     error = null,
-                    statusNote = "Resolving stream..."
+                    statusNote = null,
                 )
             }
             refreshCurrentTrackRating(track.id)
-            try {
-                val resolved: ResolvedStreamInfo = withContext(Dispatchers.IO) {
-                    bridge.resolveStream(track.id)
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    mc.setMediaItems(listOf(mediaItem), 0, 0L)
+                    mc.prepare()
+                    mc.play()
                 }
-                android.util.Log.i(
-                    "ytm-rs",
-                    "resolveStream -> ${resolved.mimeType}, hls=${resolved.isHls}, dur=${resolved.durationMs}ms"
-                )
-                startServicePlayback(track, resolved)
-                val kbps = resolved.bitrateBps?.div(1000uL)
+            }.onFailure { e ->
                 _state.update {
                     it.copy(
                         isResolvingStream = false,
-                        durationMs = if (resolved.durationMs > 0UL) resolved.durationMs.toLong() else 0L,
-                        statusNote = buildString {
-                            append(resolved.mimeType.substringBefore(";"))
-                            if (kbps != null && kbps > 0uL) append(" · $kbps kbps")
-                        }
-                    )
-                }
-            } catch (e: Throwable) {
-                _state.update {
-                    it.copy(
-                        isResolvingStream = false,
-                        error = "Stream error: ${e.message ?: e.javaClass.simpleName}",
-                        statusNote = null
+                        error = friendlyErrorMessage(e.message ?: e.javaClass.simpleName),
+                        statusNote = null,
                     )
                 }
             }
-        }
-    }
-
-    private suspend fun startServicePlayback(track: TrackItem, resolved: ResolvedStreamInfo) {
-        ResolvedStreamCache.put(track.id, resolved)
-        StreamHeaderRegistry.put(resolved.url, resolved.userAgent, resolved.headers)
-        val mediaItem = TrackMediaMapper.buildMediaItem(track, resolved.url, resolved.mimeType)
-        withContext(Dispatchers.Main) {
-            val mc = awaitController()
-            mc.setMediaItems(listOf(mediaItem), 0, 0L)
-            mc.prepare()
-            mc.play()
         }
     }
 
