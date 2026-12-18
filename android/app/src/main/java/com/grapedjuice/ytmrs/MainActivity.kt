@@ -167,6 +167,7 @@ data class PlayerUiState(
     val showQueueSheet: Boolean = false,
     val homeState: HomeUiState = HomeUiState(),
     val homeCdDeck: List<HomeCdPlaylist> = emptyList(),
+    val playingDeckPlaylistId: String? = null,
     val pinnedSpeedDialIds: Set<String> = emptySet(),
     val activeSongMenu: SongMenuTarget? = null,
     val activeSongMenuLiked: Boolean = false,
@@ -1079,6 +1080,31 @@ class MainViewModel(
                     _state.update {
                         it.copy(
                             detailLoading = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun playDeckPlaylist(id: String) {
+        if (_state.value.playingDeckPlaylistId != null) return
+        _state.update { it.copy(playingDeckPlaylistId = id, error = null) }
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.playlist(id, null) } }
+                .onSuccess { detail ->
+                    _state.update { it.copy(playingDeckPlaylistId = null) }
+                    val tracks = detail.tracks.map { it.track }
+                    if (tracks.isNotEmpty()) {
+                        playTrackList(tracks, 0)
+                    } else {
+                        _state.update { it.copy(statusNote = "\"${detail.title}\" has no tracks to play") }
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            playingDeckPlaylistId = null,
                             error = err.message ?: err.javaClass.simpleName,
                         )
                     }
@@ -2522,7 +2548,9 @@ fun YtmScreen(
                             libraryPlaylistsState = state.playlistsState,
                             isSignedIn = state.account != null,
                             gradientPalette = songPalette,
+                            playingPlaylistId = state.playingDeckPlaylistId,
                             onOpenPlaylist = viewModel::openPlaylist,
+                            onPlayPlaylist = viewModel::playDeckPlaylist,
                             onEnsureLibraryPlaylists = viewModel::ensureLibraryPlaylistsForPicker,
                             onTogglePlaylistInDeck = viewModel::togglePlaylistInCdDeck,
                             onRemoveFromDeck = viewModel::removeFromCdDeck,

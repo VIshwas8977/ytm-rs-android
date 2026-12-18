@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
@@ -90,7 +91,9 @@ fun HomeScreen(
     libraryPlaylistsState: LibrarySectionState<List<CardItem>>,
     isSignedIn: Boolean,
     gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
+    playingPlaylistId: String? = null,
     onOpenPlaylist: (String) -> Unit,
+    onPlayPlaylist: (String) -> Unit,
     onEnsureLibraryPlaylists: (Boolean) -> Unit,
     onTogglePlaylistInDeck: (CardItem) -> Unit,
     onRemoveFromDeck: (String) -> Unit,
@@ -236,6 +239,37 @@ fun HomeScreen(
                     pagerState = pagerState,
                     total = cdDeck.size,
                 )
+            }
+
+            // Bottom-left circular Play button for the centered CD playlist
+            val activePlaylist = cdDeck.getOrNull(pagerState.currentPage)
+            val isLoadingActivePlay = activePlaylist != null && playingPlaylistId == activePlaylist.id
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 18.dp, bottom = 18.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(enabled = activePlaylist != null && !isLoadingActivePlay) {
+                        activePlaylist?.let { onPlayPlaylist(it.id) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoadingActivePlay) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = YtmPalette.CanvasBase,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Play playlist",
+                        tint = YtmPalette.CanvasBase,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
 
             // Floating bottom-right circular icon dock (Concept 3)
