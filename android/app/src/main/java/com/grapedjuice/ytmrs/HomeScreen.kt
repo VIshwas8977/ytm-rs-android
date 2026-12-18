@@ -127,10 +127,10 @@ fun HomeScreen(
                         .height(312.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val caseSize = 248.dp.coerceAtMost(maxWidth * 0.68f)
+                    val caseSize = 232.dp.coerceAtMost(maxWidth * 0.61f)
                     val sidePad = ((maxWidth - caseSize) / 2f).coerceAtLeast(16.dp)
                     val density = LocalDensity.current
-                    val overlapPx = with(density) { 46.dp.toPx() }
+                    val caseSizePx = with(density) { caseSize.toPx() }
                     val camDist = 14f * density.density
 
                     HorizontalPager(
@@ -142,8 +142,17 @@ fun HomeScreen(
                     ) { page ->
                         val item = cdDeck[page]
                         val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        val absOff = abs(pageOffset).coerceIn(0f, 2f)
+                        val absOff = abs(pageOffset).coerceIn(0f, 2.2f)
                         val focusStrength = (1f - absOff).coerceIn(0f, 1f)
+                        val dimFraction = (absOff * 0.48f).coerceIn(0f, 0.72f)
+
+                        // Compute desired X distance from screen center so neighbors tuck half-behind the front case.
+                        val sign = if (pageOffset >= 0f) 1f else -1f
+                        val desiredFromCenterPx = when {
+                            absOff <= 1f -> caseSizePx * 0.54f * absOff
+                            else -> caseSizePx * (0.54f + 0.24f * (absOff - 1f).coerceAtMost(1f))
+                        }
+                        val shiftPx = pageOffset * caseSizePx - sign * desiredFromCenterPx
 
                         Box(
                             modifier = Modifier
@@ -151,18 +160,26 @@ fun HomeScreen(
                                 .zIndex(10f - absOff)
                                 .graphicsLayer {
                                     cameraDistance = camDist
-                                    rotationY = (pageOffset * 48f).coerceIn(-58f, 58f)
-                                    val s = 1f - 0.17f * absOff.coerceAtMost(1.5f)
+                                    rotationY = (pageOffset * 48f).coerceIn(-56f, 56f)
+                                    val s = when {
+                                        absOff <= 1f -> 1f - 0.16f * absOff
+                                        else -> 0.84f - 0.12f * (absOff - 1f).coerceAtMost(1f)
+                                    }
                                     scaleX = s
                                     scaleY = s
-                                    translationX = -pageOffset * overlapPx
-                                    alpha = (1f - 0.34f * absOff).coerceIn(0.32f, 1f)
+                                    translationX = shiftPx
+                                    alpha = if (absOff > 1.75f) {
+                                        (1f - (absOff - 1.75f) * 2.5f).coerceIn(0f, 1f)
+                                    } else {
+                                        1f
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
                             SmokedAcrylicCdCase(
                                 item = item,
                                 focusStrength = focusStrength,
+                                dimFraction = dimFraction,
                                 onClick = {
                                     if (abs(pageOffset) < 0.25f) {
                                         onOpenPlaylist(item.id)
@@ -269,6 +286,7 @@ fun HomeScreen(
 private fun SmokedAcrylicCdCase(
     item: HomeCdPlaylist,
     focusStrength: Float,
+    dimFraction: Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -277,92 +295,102 @@ private fun SmokedAcrylicCdCase(
     val coverUrl = remember(item.thumbnailUrl) { highResArtworkUrl(item.thumbnailUrl, 900) }
     val countLabel = remember(item.subtitle) { extractTrackCountBadge(item.subtitle) }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(shape)
-            .background(Color(0xC2141A20))
+            .background(Color(0xFF141A20))
             .border(1.5.dp, rimColor, shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
     ) {
-        // Thick smoked acrylic left spine with vertical rotated title
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(24.dp)
-                .background(Color(0xEB0B0E12))
-                .border(0.5.dp, Color.White.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = item.title.uppercase(),
-                fontSize = 8.5.sp,
-                letterSpacing = 1.4.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.76f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .requiredWidth(198.dp)
-                    .rotate(-90f),
-            )
-        }
-
-        // Front acrylic cover window + bottom frosted lip
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(YtmPalette.SurfaceElevated),
-        ) {
-            AsyncImage(
-                model = coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            // Subtle acrylic bevel glare
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Thick smoked acrylic left spine with vertical rotated title
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(AcrylicSheenBrush)
-            )
-            // Frosted bottom lip banner sealed inside lower case edge
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color(0xC40A0E12))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .fillMaxHeight()
+                    .width(24.dp)
+                    .background(Color(0xEB0B0E12))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = item.title.uppercase(),
-                    fontSize = 11.5.sp,
+                    fontSize = 8.5.sp,
+                    letterSpacing = 1.4.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp,
-                    color = Color.White,
+                    color = Color.White.copy(alpha = 0.76f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .requiredWidth(190.dp)
+                        .rotate(-90f),
                 )
-                if (countLabel.isNotBlank()) {
-                    Spacer(Modifier.width(8.dp))
+            }
+
+            // Front acrylic cover window + bottom frosted lip
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(YtmPalette.SurfaceElevated),
+            ) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Subtle acrylic bevel glare
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AcrylicSheenBrush)
+                )
+                // Frosted bottom lip banner sealed inside lower case edge
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color(0xC40A0E12))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
-                        text = countLabel,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 0.4.sp,
-                        color = YtmPalette.TextSecondary,
+                        text = item.title.uppercase(),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = Color.White,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (countLabel.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = countLabel,
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.4.sp,
+                            color = YtmPalette.TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
+        }
+
+        if (dimFraction > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dimFraction))
+            )
         }
     }
 }
