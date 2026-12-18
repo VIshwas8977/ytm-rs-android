@@ -73,7 +73,9 @@ internal object PlaybackSkipBridge {
 internal object TrackMediaMapper {
     const val EXTRA_MIME_TYPE = "com.grapedjuice.ytmrs.MIME_TYPE"
     private const val EXTRA_TRACK_ID = "com.grapedjuice.ytmrs.TRACK_ID"
+    private const val EXTRA_ARTIST_ID = "com.grapedjuice.ytmrs.ARTIST_ID"
     private const val EXTRA_ALBUM = "com.grapedjuice.ytmrs.ALBUM"
+    private const val EXTRA_ALBUM_ID = "com.grapedjuice.ytmrs.ALBUM_ID"
     private const val EXTRA_DURATION_SECS = "com.grapedjuice.ytmrs.DURATION_SECS"
     private const val EXTRA_THUMB_URL = "com.grapedjuice.ytmrs.THUMB_URL"
     private const val EXTRA_IS_EXPLICIT = "com.grapedjuice.ytmrs.IS_EXPLICIT"
@@ -85,7 +87,9 @@ internal object TrackMediaMapper {
         val highResThumb = highResArtworkUrl(track.thumbnailUrl, 544) ?: track.thumbnailUrl
         val metaExtras = bundleOf(
             EXTRA_TRACK_ID to track.id,
+            EXTRA_ARTIST_ID to track.artistId,
             EXTRA_ALBUM to track.album,
+            EXTRA_ALBUM_ID to track.albumId,
             EXTRA_DURATION_SECS to (track.durationSecs?.toInt() ?: -1),
             EXTRA_THUMB_URL to track.thumbnailUrl,
             EXTRA_IS_EXPLICIT to track.isExplicit,
@@ -145,7 +149,9 @@ internal object TrackMediaMapper {
             id = extras?.getString(EXTRA_TRACK_ID) ?: mediaItem.mediaId,
             title = meta.title?.toString().orEmpty(),
             artists = meta.artist?.toString().orEmpty(),
+            artistId = extras?.getString(EXTRA_ARTIST_ID),
             album = extras?.getString(EXTRA_ALBUM) ?: meta.albumTitle?.toString(),
+            albumId = extras?.getString(EXTRA_ALBUM_ID),
             durationSecs = if (durationRaw >= 0) durationRaw.toUInt() else null,
             plays = null,
             thumbnailUrl = extras?.getString(EXTRA_THUMB_URL) ?: meta.artworkUri?.toString(),

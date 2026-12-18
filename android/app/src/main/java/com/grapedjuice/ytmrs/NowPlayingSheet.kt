@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -63,7 +63,7 @@ fun NowPlayingOverlay(
     onSeek: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
-    onAddToPlaylist: () -> Unit,
+    onOpenSongMenu: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
 ) {
@@ -118,10 +118,10 @@ fun NowPlayingOverlay(
                         )
                     }
                 }
-                IconButton(onClick = onAddToPlaylist) {
+                IconButton(onClick = onOpenSongMenu) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                        contentDescription = "Add to playlist",
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Song options",
                         tint = YtmPalette.TextPrimary,
                     )
                 }

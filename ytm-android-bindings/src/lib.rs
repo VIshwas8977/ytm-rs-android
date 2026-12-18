@@ -23,7 +23,9 @@ pub struct TrackItem {
     pub id: String,
     pub title: String,
     pub artists: String,
+    pub artist_id: Option<String>,
     pub album: Option<String>,
+    pub album_id: Option<String>,
     pub duration_secs: Option<u32>,
     pub plays: Option<u64>,
     pub thumbnail_url: Option<String>,
@@ -37,12 +39,48 @@ impl From<ytm_core::client::TrackResult> for TrackItem {
             id: t.id,
             title: t.title,
             artists: t.artists,
+            artist_id: t.artist_id,
             album: t.album,
+            album_id: t.album_id,
             duration_secs: t.duration_secs,
             plays: t.plays,
             thumbnail_url: t.thumbnail_url,
             is_explicit: t.is_explicit,
             is_video: t.is_video,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CreditSectionItem {
+    pub role: String,
+    pub names: Vec<String>,
+}
+
+impl From<ytm_core::client::CreditSection> for CreditSectionItem {
+    fn from(c: ytm_core::client::CreditSection) -> Self {
+        Self {
+            role: c.role,
+            names: c.names,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PlaylistSortItem {
+    pub name: String,
+    pub selected: bool,
+    pub is_manual: bool,
+    pub actions_json: String,
+}
+
+impl From<ytm_core::client::PlaylistSortOption> for PlaylistSortItem {
+    fn from(s: ytm_core::client::PlaylistSortOption) -> Self {
+        Self {
+            name: s.name,
+            selected: s.selected,
+            is_manual: s.is_manual,
+            actions_json: s.actions_json,
         }
     }
 }
@@ -119,6 +157,7 @@ pub struct CollectionDetailInfo {
     pub thumbnail_url: Option<String>,
     pub count: Option<u64>,
     pub owned: bool,
+    pub sorts: Vec<PlaylistSortItem>,
     pub tracks: Vec<CollectionTrackItem>,
     pub continuation: Option<String>,
 }
@@ -137,6 +176,7 @@ impl From<ytm_core::client::CollectionDetail> for CollectionDetailInfo {
             thumbnail_url: c.thumbnail_url,
             count: c.count,
             owned: c.owned,
+            sorts: c.sorts.into_iter().map(Into::into).collect(),
             tracks: c.tracks.into_iter().map(Into::into).collect(),
             continuation: c.continuation,
         }
@@ -668,6 +708,33 @@ impl YtmBridge {
 
     pub fn save_collection(&self, playlist_id: String, save: bool) -> Result<(), YtmError> {
         self.rt.block_on(self.client.save_collection(&playlist_id, save))?;
+        Ok(())
+    }
+
+    pub fn save_track(&self, video_id: String, save: bool) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.save_track(&video_id, save))?;
+        Ok(())
+    }
+
+    pub fn start_mix(
+        &self,
+        video_id: String,
+        mix_id: Option<String>,
+    ) -> Result<Vec<TrackItem>, YtmError> {
+        let items = self
+            .rt
+            .block_on(self.client.start_mix(&video_id, mix_id.as_deref()))?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn track_credits(&self, video_id: String) -> Result<Vec<CreditSectionItem>, YtmError> {
+        let items = self.rt.block_on(self.client.track_credits(&video_id))?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn sort_playlist(&self, playlist_id: String, actions_json: String) -> Result<(), YtmError> {
+        self.rt
+            .block_on(self.client.sort_playlist(&playlist_id, &actions_json))?;
         Ok(())
     }
 

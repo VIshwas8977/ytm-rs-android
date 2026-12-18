@@ -94,6 +94,7 @@ fun LibraryScreen(
     onLoadMoreLiked: () -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onToggleLike: (TrackItem, Boolean) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
 ) {
     if (!isSignedIn) {
         Box(
@@ -213,6 +214,7 @@ fun LibraryScreen(
                 onLoadMore = onLoadMoreLiked,
                 onAddToPlaylist = onAddToPlaylist,
                 onUnlikeTrack = { track -> onToggleLike(track, false) },
+                onOpenSongMenu = onOpenSongMenu,
             )
 
             LibrarySubTab.ALBUMS -> LibraryCardListSection(
@@ -283,6 +285,7 @@ private fun LikedSongsSection(
     onLoadMore: () -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onUnlikeTrack: (TrackItem) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
 ) {
     val detail = state.data
     when {
@@ -332,12 +335,7 @@ private fun LikedSongsSection(
                         track = item.track,
                         active = currentTrackId == item.track.id,
                         onClick = { onPlayTracks(allTracks, idx) },
-                        menuActions = listOf(
-                            TrackMenuAction("Play next") { onPlayNext(item.track) },
-                            TrackMenuAction("Add to queue") { onAddToQueue(item.track) },
-                            TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) },
-                            TrackMenuAction("Remove like") { onUnlikeTrack(item.track) },
-                        ),
+                        onMoreClick = { onOpenSongMenu(item.track) },
                     )
                 }
                 if (detail.continuation != null) {
@@ -369,6 +367,7 @@ fun CollectionDetailScreen(
     onAddToPlaylist: (TrackItem) -> Unit,
     onRemoveFromPlaylist: (CollectionTrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
+    onOpenSongMenu: (TrackItem, (() -> Unit)?) -> Unit,
 ) {
     val tracks = remember(detail.tracks) { detail.tracks.map { it.track } }
     var isSavedLocally by remember(detail.id) { mutableStateOf(false) }
@@ -499,20 +498,16 @@ fun CollectionDetailScreen(
                 detail.tracks,
                 key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
             ) { idx, item ->
-                val actions = buildList {
-                    add(TrackMenuAction("Play next") { onPlayNext(item.track) })
-                    add(TrackMenuAction("Add to queue") { onAddToQueue(item.track) })
-                    add(TrackMenuAction("Like song") { onLikeTrack(item.track) })
-                    add(TrackMenuAction("Add to playlist") { onAddToPlaylist(item.track) })
-                    if (detail.owned) {
-                        add(TrackMenuAction("Remove from playlist") { onRemoveFromPlaylist(item) })
-                    }
-                }
                 LibraryTrackRow(
                     track = item.track,
                     active = currentTrackId == item.track.id,
                     onClick = { onPlayTracks(tracks, idx) },
-                    menuActions = actions,
+                    onMoreClick = {
+                        val removeCb = if (detail.owned) {
+                            { onRemoveFromPlaylist(item) }
+                        } else null
+                        onOpenSongMenu(item.track, removeCb)
+                    },
                 )
             }
 
@@ -540,6 +535,7 @@ fun ArtistDetailScreen(
     onOpenCard: (CardItem) -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -637,12 +633,7 @@ fun ArtistDetailScreen(
                         track = track,
                         active = currentTrackId == track.id,
                         onClick = { onPlayTracks(detail.topTracks, idx) },
-                        menuActions = listOf(
-                            TrackMenuAction("Play next") { onPlayNext(track) },
-                            TrackMenuAction("Add to queue") { onAddToQueue(track) },
-                            TrackMenuAction("Like song") { onLikeTrack(track) },
-                            TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
-                        ),
+                        onMoreClick = { onOpenSongMenu(track) },
                     )
                 }
             }
@@ -692,6 +683,7 @@ fun LibraryTrackRow(
     active: Boolean,
     onClick: () -> Unit,
     menuActions: List<TrackMenuAction> = emptyList(),
+    onMoreClick: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -764,7 +756,11 @@ fun LibraryTrackRow(
                 modifier = Modifier.padding(end = 4.dp),
             )
         }
-        if (menuActions.isNotEmpty()) {
+        if (onMoreClick != null) {
+            IconButton(onClick = onMoreClick) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+            }
+        } else if (menuActions.isNotEmpty()) {
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "More options")

@@ -776,6 +776,14 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -831,6 +839,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_stream(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_save_collection(
 ): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_save_track(
+): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_albums(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_playlists(
@@ -847,7 +857,13 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_track_like(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_sign_out(
 ): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_sort_playlist(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_start_mix(
+): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_subscribed_artists(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_credits(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_rating(
 ): Short
@@ -948,6 +964,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_stream(`ptr`: Pointe
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_save_collection(`ptr`: Pointer,`playlistId`: RustBuffer.ByValue,`save`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_save_track(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`save`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_saved_albums(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_saved_playlists(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -964,7 +982,13 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_set_track_like(`ptr`: Pointe
 ): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_sign_out(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_sort_playlist(`ptr`: Pointer,`playlistId`: RustBuffer.ByValue,`actionsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_start_mix(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`mixId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_subscribed_artists(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_track_credits(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_track_rating(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1154,6 +1178,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_save_collection() != 56859.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_save_track() != 30207.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_albums() != 48442.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1178,7 +1205,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_sign_out() != 65190.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_sort_playlist() != 31107.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_start_mix() != 40174.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_subscribed_artists() != 60914.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_credits() != 35561.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_rating() != 56569.toShort()) {
@@ -1643,6 +1679,8 @@ public interface YtmBridgeInterface {
     
     fun `saveCollection`(`playlistId`: kotlin.String, `save`: kotlin.Boolean)
     
+    fun `saveTrack`(`videoId`: kotlin.String, `save`: kotlin.Boolean)
+    
     fun `savedAlbums`(): List<CardItem>
     
     fun `savedPlaylists`(): List<CardItem>
@@ -1659,7 +1697,13 @@ public interface YtmBridgeInterface {
     
     fun `signOut`()
     
+    fun `sortPlaylist`(`playlistId`: kotlin.String, `actionsJson`: kotlin.String)
+    
+    fun `startMix`(`videoId`: kotlin.String, `mixId`: kotlin.String?): List<TrackItem>
+    
     fun `subscribedArtists`(): List<CardItem>
+    
+    fun `trackCredits`(`videoId`: kotlin.String): List<CreditSectionItem>
     
     fun `trackRating`(`videoId`: kotlin.String): TrackRatingValue
     
@@ -2006,6 +2050,18 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     
 
     
+    @Throws(YtmException::class)override fun `saveTrack`(`videoId`: kotlin.String, `save`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_save_track(
+        it, FfiConverterString.lower(`videoId`),FfiConverterBoolean.lower(`save`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(YtmException::class)override fun `savedAlbums`(): List<CardItem> {
             return FfiConverterSequenceTypeCardItem.lift(
     callWithPointer {
@@ -2106,12 +2162,50 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     
 
     
+    @Throws(YtmException::class)override fun `sortPlaylist`(`playlistId`: kotlin.String, `actionsJson`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_sort_playlist(
+        it, FfiConverterString.lower(`playlistId`),FfiConverterString.lower(`actionsJson`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(YtmException::class)override fun `startMix`(`videoId`: kotlin.String, `mixId`: kotlin.String?): List<TrackItem> {
+            return FfiConverterSequenceTypeTrackItem.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_start_mix(
+        it, FfiConverterString.lower(`videoId`),FfiConverterOptionalString.lower(`mixId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(YtmException::class)override fun `subscribedArtists`(): List<CardItem> {
             return FfiConverterSequenceTypeCardItem.lift(
     callWithPointer {
     uniffiRustCallWithError(YtmException) { _status ->
     UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_subscribed_artists(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(YtmException::class)override fun `trackCredits`(`videoId`: kotlin.String): List<CreditSectionItem> {
+            return FfiConverterSequenceTypeCreditSectionItem.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_track_credits(
+        it, FfiConverterString.lower(`videoId`),_status)
 }
     }
     )
@@ -2417,6 +2511,7 @@ data class CollectionDetailInfo (
     var `thumbnailUrl`: kotlin.String?, 
     var `count`: kotlin.ULong?, 
     var `owned`: kotlin.Boolean, 
+    var `sorts`: List<PlaylistSortItem>, 
     var `tracks`: List<CollectionTrackItem>, 
     var `continuation`: kotlin.String?
 ) {
@@ -2441,6 +2536,7 @@ public object FfiConverterTypeCollectionDetailInfo: FfiConverterRustBuffer<Colle
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypePlaylistSortItem.read(buf),
             FfiConverterSequenceTypeCollectionTrackItem.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -2458,6 +2554,7 @@ public object FfiConverterTypeCollectionDetailInfo: FfiConverterRustBuffer<Colle
             FfiConverterOptionalString.allocationSize(value.`thumbnailUrl`) +
             FfiConverterOptionalULong.allocationSize(value.`count`) +
             FfiConverterBoolean.allocationSize(value.`owned`) +
+            FfiConverterSequenceTypePlaylistSortItem.allocationSize(value.`sorts`) +
             FfiConverterSequenceTypeCollectionTrackItem.allocationSize(value.`tracks`) +
             FfiConverterOptionalString.allocationSize(value.`continuation`)
     )
@@ -2474,6 +2571,7 @@ public object FfiConverterTypeCollectionDetailInfo: FfiConverterRustBuffer<Colle
             FfiConverterOptionalString.write(value.`thumbnailUrl`, buf)
             FfiConverterOptionalULong.write(value.`count`, buf)
             FfiConverterBoolean.write(value.`owned`, buf)
+            FfiConverterSequenceTypePlaylistSortItem.write(value.`sorts`, buf)
             FfiConverterSequenceTypeCollectionTrackItem.write(value.`tracks`, buf)
             FfiConverterOptionalString.write(value.`continuation`, buf)
     }
@@ -2508,6 +2606,38 @@ public object FfiConverterTypeCollectionTrackItem: FfiConverterRustBuffer<Collec
     override fun write(value: CollectionTrackItem, buf: ByteBuffer) {
             FfiConverterTypeTrackItem.write(value.`track`, buf)
             FfiConverterOptionalString.write(value.`setId`, buf)
+    }
+}
+
+
+
+data class CreditSectionItem (
+    var `role`: kotlin.String, 
+    var `names`: List<kotlin.String>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCreditSectionItem: FfiConverterRustBuffer<CreditSectionItem> {
+    override fun read(buf: ByteBuffer): CreditSectionItem {
+        return CreditSectionItem(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CreditSectionItem) = (
+            FfiConverterString.allocationSize(value.`role`) +
+            FfiConverterSequenceString.allocationSize(value.`names`)
+    )
+
+    override fun write(value: CreditSectionItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`role`, buf)
+            FfiConverterSequenceString.write(value.`names`, buf)
     }
 }
 
@@ -2793,6 +2923,46 @@ public object FfiConverterTypePlaylistPageInfo: FfiConverterRustBuffer<PlaylistP
 
 
 
+data class PlaylistSortItem (
+    var `name`: kotlin.String, 
+    var `selected`: kotlin.Boolean, 
+    var `isManual`: kotlin.Boolean, 
+    var `actionsJson`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlaylistSortItem: FfiConverterRustBuffer<PlaylistSortItem> {
+    override fun read(buf: ByteBuffer): PlaylistSortItem {
+        return PlaylistSortItem(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PlaylistSortItem) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`selected`) +
+            FfiConverterBoolean.allocationSize(value.`isManual`) +
+            FfiConverterString.allocationSize(value.`actionsJson`)
+    )
+
+    override fun write(value: PlaylistSortItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`selected`, buf)
+            FfiConverterBoolean.write(value.`isManual`, buf)
+            FfiConverterString.write(value.`actionsJson`, buf)
+    }
+}
+
+
+
 data class ResolvedStreamInfo (
     var `url`: kotlin.String, 
     var `mimeType`: kotlin.String, 
@@ -2909,7 +3079,9 @@ data class TrackItem (
     var `id`: kotlin.String, 
     var `title`: kotlin.String, 
     var `artists`: kotlin.String, 
+    var `artistId`: kotlin.String?, 
     var `album`: kotlin.String?, 
+    var `albumId`: kotlin.String?, 
     var `durationSecs`: kotlin.UInt?, 
     var `plays`: kotlin.ULong?, 
     var `thumbnailUrl`: kotlin.String?, 
@@ -2930,6 +3102,8 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -2942,7 +3116,9 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`artists`) +
+            FfiConverterOptionalString.allocationSize(value.`artistId`) +
             FfiConverterOptionalString.allocationSize(value.`album`) +
+            FfiConverterOptionalString.allocationSize(value.`albumId`) +
             FfiConverterOptionalUInt.allocationSize(value.`durationSecs`) +
             FfiConverterOptionalULong.allocationSize(value.`plays`) +
             FfiConverterOptionalString.allocationSize(value.`thumbnailUrl`) +
@@ -2954,7 +3130,9 @@ public object FfiConverterTypeTrackItem: FfiConverterRustBuffer<TrackItem> {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`artists`, buf)
+            FfiConverterOptionalString.write(value.`artistId`, buf)
             FfiConverterOptionalString.write(value.`album`, buf)
+            FfiConverterOptionalString.write(value.`albumId`, buf)
             FfiConverterOptionalUInt.write(value.`durationSecs`, buf)
             FfiConverterOptionalULong.write(value.`plays`, buf)
             FfiConverterOptionalString.write(value.`thumbnailUrl`, buf)
@@ -3556,6 +3734,34 @@ public object FfiConverterSequenceTypeCollectionTrackItem: FfiConverterRustBuffe
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeCreditSectionItem: FfiConverterRustBuffer<List<CreditSectionItem>> {
+    override fun read(buf: ByteBuffer): List<CreditSectionItem> {
+        val len = buf.getInt()
+        return List<CreditSectionItem>(len) {
+            FfiConverterTypeCreditSectionItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CreditSectionItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCreditSectionItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CreditSectionItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCreditSectionItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeHomeChipItem: FfiConverterRustBuffer<List<HomeChipItem>> {
     override fun read(buf: ByteBuffer): List<HomeChipItem> {
         val len = buf.getInt()
@@ -3686,6 +3892,34 @@ public object FfiConverterSequenceTypeLyricsSourceItem: FfiConverterRustBuffer<L
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeLyricsSourceItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePlaylistSortItem: FfiConverterRustBuffer<List<PlaylistSortItem>> {
+    override fun read(buf: ByteBuffer): List<PlaylistSortItem> {
+        val len = buf.getInt()
+        return List<PlaylistSortItem>(len) {
+            FfiConverterTypePlaylistSortItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PlaylistSortItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePlaylistSortItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PlaylistSortItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePlaylistSortItem.write(it, buf)
         }
     }
 }

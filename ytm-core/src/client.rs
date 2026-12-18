@@ -16,7 +16,9 @@ pub struct TrackResult {
     pub id: String,
     pub title: String,
     pub artists: String,
+    pub artist_id: Option<String>,
     pub album: Option<String>,
+    pub album_id: Option<String>,
     pub duration_secs: Option<u32>,
     pub plays: Option<u64>,
     pub thumbnail_url: Option<String>,
@@ -30,7 +32,9 @@ impl TrackResult {
             id: t.id.clone(),
             title: t.title.clone(),
             artists: t.artist_line(),
+            artist_id: t.first_artist_id().map(str::to_owned),
             album: t.album.as_ref().map(|a| a.name.clone()),
+            album_id: t.album.as_ref().and_then(|a| a.id.clone()),
             duration_secs: t.duration,
             plays: t.plays,
             thumbnail_url: pick_thumb(&t.thumbs, 544).map(|th| th.url.clone()),
@@ -38,6 +42,20 @@ impl TrackResult {
             is_video: t.has_video(),
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreditSection {
+    pub role: String,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlaylistSortOption {
+    pub name: String,
+    pub selected: bool,
+    pub is_manual: bool,
+    pub actions_json: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -139,6 +157,7 @@ pub struct CollectionDetail {
     pub thumbnail_url: Option<String>,
     pub count: Option<u64>,
     pub owned: bool,
+    pub sorts: Vec<PlaylistSortOption>,
     pub tracks: Vec<CollectionTrack>,
     pub continuation: Option<String>,
 }
@@ -812,6 +831,43 @@ impl YtmClient {
         ytm::save_collection(&self.api, playlist_id, save).await
     }
 
+    pub async fn save_track(&self, video_id: &str, save: bool) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        ytm::save_song(&self.api, video_id, save).await
+    }
+
+    pub async fn start_mix(
+        &self,
+        video_id: &str,
+        mix_id: Option<&str>,
+    ) -> anyhow::Result<Vec<TrackResult>> {
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.api.account().is_some();
+        let tracks = ytm::radio(&self.api, video_id, mix_id, auth, 25).await?;
+        Ok(tracks.iter().map(TrackResult::from_track).collect())
+    }
+
+    pub async fn track_credits(&self, video_id: &str) -> anyhow::Result<Vec<CreditSection>> {
+        let items = ytm::credits(&self.api, video_id).await?;
+        Ok(items
+            .into_iter()
+            .map(|c| CreditSection {
+                role: c.role,
+                names: c.names,
+            })
+            .collect())
+    }
+
+    pub async fn sort_playlist(
+        &self,
+        playlist_id: &str,
+        actions_json: &str,
+    ) -> anyhow::Result<()> {
+        self.require_signed_in()?;
+        let actions: serde_json::Value = serde_json::from_str(actions_json)?;
+        ytm::sort_playlist(&self.api, playlist_id, actions).await
+    }
+
     pub async fn set_subscribed(&self, channel_id: &str, subscribed: bool) -> anyhow::Result<()> {
         self.require_signed_in()?;
         ytm::set_subscribed(&self.api, channel_id, subscribed).await
@@ -902,6 +958,16 @@ fn collection_detail_from(c: Collection, continuation: Option<String>) -> Collec
         thumbnail_url,
         count: c.count,
         owned: c.owned,
+        sorts: c
+            .sorts
+            .into_iter()
+            .map(|s| PlaylistSortOption {
+                name: s.name,
+                selected: s.on,
+                is_manual: s.manual,
+                actions_json: s.actions.to_string(),
+            })
+            .collect(),
         tracks: pair_collection_tracks(c.tracks, c.set_ids),
         continuation,
     }

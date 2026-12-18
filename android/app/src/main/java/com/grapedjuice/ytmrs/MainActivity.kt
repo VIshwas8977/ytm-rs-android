@@ -96,6 +96,7 @@ import uniffi.ytm_android_bindings.CardItem
 import uniffi.ytm_android_bindings.CardKind
 import uniffi.ytm_android_bindings.CollectionDetailInfo
 import uniffi.ytm_android_bindings.CollectionTrackItem
+import uniffi.ytm_android_bindings.CreditSectionItem
 import uniffi.ytm_android_bindings.HomeChipItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.SearchFilterValue
@@ -110,6 +111,18 @@ private const val GOOGLE_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 private const val YTM_HOME_URL = "https://music.youtube.com/"
 private const val YT_HOME_URL = "https://www.youtube.com/"
+
+data class SongMenuTarget(
+    val track: TrackItem,
+    val removeFromPlaylist: (() -> Unit)? = null,
+)
+
+data class CreditsDialogState(
+    val trackTitle: String,
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val credits: List<CreditSectionItem>? = null,
+)
 
 data class PlayerUiState(
     val query: String = "",
@@ -154,6 +167,9 @@ data class PlayerUiState(
     val homeState: HomeUiState = HomeUiState(),
     val homeCdDeck: List<HomeCdPlaylist> = emptyList(),
     val pinnedSpeedDialIds: Set<String> = emptySet(),
+    val activeSongMenu: SongMenuTarget? = null,
+    val activeSongMenuLiked: Boolean = false,
+    val creditsDialog: CreditsDialogState? = null,
     val showLyricsSheet: Boolean = false,
     val lyricsState: LyricsUiState = LyricsUiState(),
     val settings: AppSettings = AppSettings(),
@@ -557,6 +573,128 @@ class MainViewModel(
         }
     }
 
+    fun openSongMenu(track: TrackItem, removeFromPlaylist: (() -> Unit)? = null) {
+        val knownLiked = _state.value.currentTrack?.id == track.id &&
+            _state.value.currentTrackRating == TrackRatingValue.LIKE
+        _state.update {
+            it.copy(
+                activeSongMenu = SongMenuTarget(track, removeFromPlaylist),
+                activeSongMenuLiked = knownLiked,
+            )
+        }
+        if (_state.value.account != null) {
+            viewModelScope.launch {
+                val rating = runCatching {
+                    withContext(Dispatchers.IO) { bridge.trackRating(track.id) }
+                }.getOrDefault(TrackRatingValue.UNKNOWN)
+                _state.update { cur ->
+                    if (cur.activeSongMenu?.track?.id == track.id) {
+                        cur.copy(activeSongMenuLiked = rating == TrackRatingValue.LIKE)
+                    } else {
+                        cur
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissSongMenu() {
+        _state.update { it.copy(activeSongMenu = null) }
+    }
+
+    fun toggleSongMenuLike(track: TrackItem) {
+        if (_state.value.account == null) {
+            dismissSongMenu()
+            openLogin()
+            return
+        }
+        val nextLiked = !_state.value.activeSongMenuLiked
+        _state.update { cur ->
+            cur.copy(
+                activeSongMenuLiked = nextLiked,
+                currentTrackRating = if (cur.currentTrack?.id == track.id) {
+                    if (nextLiked) TrackRatingValue.LIKE else TrackRatingValue.INDIFFERENT
+                } else {
+                    cur.currentTrackRating
+                },
+            )
+        }
+        setTrackLike(track, nextLiked)
+    }
+
+    fun saveTrackToLibrary(track: TrackItem) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        _state.update { it.copy(statusNote = "Saving \"${track.title}\" to library...") }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { bridge.saveTrack(track.id, true) }
+            }.onSuccess {
+                _state.update { it.copy(statusNote = "Saved \"${track.title}\" to library") }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(error = "Save failed: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun startMix(videoId: String, mixId: String?, label: String) {
+        _state.update { it.copy(statusNote = "Starting mix for $label...", error = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { bridge.startMix(videoId, mixId) }
+            }.onSuccess { tracks ->
+                if (tracks.isEmpty()) {
+                    _state.update { it.copy(statusNote = "No mix tracks returned for \"$label\"") }
+                } else {
+                    playTrackList(tracks, 0)
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(error = "Mix failed: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun openSongCredits(track: TrackItem) {
+        _state.update {
+            it.copy(creditsDialog = CreditsDialogState(trackTitle = track.title, isLoading = true))
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { bridge.trackCredits(track.id) }
+            }.onSuccess { items ->
+                _state.update {
+                    it.copy(
+                        creditsDialog = CreditsDialogState(
+                            trackTitle = track.title,
+                            isLoading = false,
+                            credits = items,
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        creditsDialog = CreditsDialogState(
+                            trackTitle = track.title,
+                            isLoading = false,
+                            error = err.message ?: err.javaClass.simpleName,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissCreditsDialog() {
+        _state.update { it.copy(creditsDialog = null) }
+    }
+
     fun selectHomeChip(chip: HomeChipItem) {
         val nextParams = if (chip.selected) null else chip.params
         ensureHomeLoaded(force = true, params = nextParams)
@@ -766,7 +904,9 @@ class MainViewModel(
                     id = card.id,
                     title = card.title,
                     artists = card.subtitle,
+                    artistId = null,
                     album = null,
+                    albumId = null,
                     durationSecs = null,
                     plays = null,
                     thumbnailUrl = card.thumbnailUrl,
@@ -1738,6 +1878,7 @@ fun YtmScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
+    val appContext = androidx.compose.ui.platform.LocalContext.current
 
     BackHandler(
         enabled = state.showLyricsSheet || state.showNowPlaying || state.showSettings || state.detailStack.isNotEmpty()
@@ -1797,6 +1938,56 @@ fun YtmScreen(
             onDismiss = viewModel::dismissAddToPlaylist,
             onSelectPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, track) },
             onCreateNewPlaylist = { viewModel.openCreatePlaylistDialog(seedTrack = track) },
+        )
+    }
+
+    state.activeSongMenu?.let { target ->
+        val track = target.track
+        val isPinned = state.pinnedSpeedDialIds.contains(track.id)
+        SongOverflowBottomSheet(
+            track = track,
+            isLiked = state.activeSongMenuLiked,
+            isSignedIn = state.account != null,
+            isPinnedToSpeedDial = isPinned,
+            onDismiss = viewModel::dismissSongMenu,
+            onToggleLike = { viewModel.toggleSongMenuLike(track) },
+            onPlayNext = { viewModel.playNext(track) },
+            onSaveToPlaylist = { viewModel.openAddToPlaylist(track) },
+            onShare = {
+                sharePlainText(
+                    appContext,
+                    "${track.title} — ${track.artists}",
+                    "https://music.youtube.com/watch?v=${track.id}",
+                )
+            },
+            onStartMix = { viewModel.startMix(track.id, null, track.title) },
+            onAddToQueue = { viewModel.addToQueue(track) },
+            onSaveToLibrary = { viewModel.saveTrackToLibrary(track) },
+            onGoToAlbum = {
+                track.albumId?.let { id ->
+                    viewModel.dismissNowPlaying()
+                    viewModel.openAlbum(id)
+                }
+            },
+            onGoToArtist = {
+                track.artistId?.let { id ->
+                    viewModel.dismissNowPlaying()
+                    viewModel.openArtist(id)
+                }
+            },
+            onViewCredits = { viewModel.openSongCredits(track) },
+            onTogglePinSpeedDial = { viewModel.setPinnedToSpeedDial(track.id, !isPinned) },
+            onRemoveFromPlaylist = target.removeFromPlaylist,
+        )
+    }
+
+    state.creditsDialog?.let { credits ->
+        SongCreditsDialog(
+            trackTitle = credits.trackTitle,
+            isLoading = credits.isLoading,
+            error = credits.error,
+            credits = credits.credits,
+            onDismiss = viewModel::dismissCreditsDialog,
         )
     }
 
@@ -2095,6 +2286,9 @@ fun YtmScreen(
                             viewModel.removeTrackFromPlaylist(topDetail.detail, item)
                         },
                         onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                        onOpenSongMenu = { track, removeCb ->
+                            viewModel.openSongMenu(track, removeCb)
+                        },
                     )
 
                     is DetailPage.Artist -> ArtistDetailScreen(
@@ -2111,6 +2305,7 @@ fun YtmScreen(
                         onOpenCard = viewModel::openCard,
                         onAddToPlaylist = viewModel::openAddToPlaylist,
                         onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                        onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
                     )
 
                     null -> when (state.currentTab) {
@@ -2242,6 +2437,7 @@ fun YtmScreen(
                                     onAddToPlaylist = viewModel::openAddToPlaylist,
                                     onOpenCard = viewModel::openCard,
                                     onSelectFilter = viewModel::selectSearchFilter,
+                                    onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
                                 )
                             }
                         }
@@ -2267,6 +2463,7 @@ fun YtmScreen(
                             onLoadMoreLiked = viewModel::loadMoreLiked,
                             onAddToPlaylist = viewModel::openAddToPlaylist,
                             onToggleLike = viewModel::setTrackLike,
+                            onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
                         )
                     }
                 }
@@ -2300,7 +2497,7 @@ fun YtmScreen(
                     onSeek = viewModel::seekTo,
                     onToggleShuffle = viewModel::toggleShuffleMode,
                     onToggleRepeat = viewModel::toggleRepeatMode,
-                    onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
+                    onOpenSongMenu = { viewModel.openSongMenu(track) },
                     onOpenQueue = viewModel::openQueueSheet,
                     onOpenLyrics = viewModel::openLyricsSheet,
                 )
@@ -2686,6 +2883,7 @@ private fun SearchResultsContent(
     onAddToPlaylist: (TrackItem) -> Unit,
     onOpenCard: (CardItem) -> Unit,
     onSelectFilter: (SearchFilterValue) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2717,20 +2915,12 @@ private fun SearchResultsContent(
                     response.tracks.take(5),
                     key = { idx, t -> "top_song_${idx}_${t.id}" },
                 ) { _, track ->
-                    val menuActions = remember(track.id) {
-                        listOf(
-                            TrackMenuAction("Play next") { onPlayNext(track) },
-                            TrackMenuAction("Add to queue") { onAddToQueue(track) },
-                            TrackMenuAction("Like song") { onLikeTrack(track) },
-                            TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
-                        )
-                    }
                     Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                         LibraryTrackRow(
                             track = track,
                             active = currentTrackId == track.id,
                             onClick = { onPlayTrack(track) },
-                            menuActions = menuActions,
+                            onMoreClick = { onOpenSongMenu(track) },
                         )
                     }
                 }
@@ -2788,20 +2978,12 @@ private fun SearchResultsContent(
                 response.tracks,
                 key = { idx, t -> "song_${idx}_${t.id}" },
             ) { _, track ->
-                val menuActions = remember(track.id) {
-                    listOf(
-                        TrackMenuAction("Play next") { onPlayNext(track) },
-                        TrackMenuAction("Add to queue") { onAddToQueue(track) },
-                        TrackMenuAction("Like song") { onLikeTrack(track) },
-                        TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
-                    )
-                }
                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                     LibraryTrackRow(
                         track = track,
                         active = currentTrackId == track.id,
                         onClick = { onPlayTrack(track) },
-                        menuActions = menuActions,
+                        onMoreClick = { onOpenSongMenu(track) },
                     )
                 }
             }
@@ -2867,4 +3049,13 @@ private fun SearchCardCarousel(
             CompactCardTile(card = card, onClick = { onOpenCard(card) })
         }
     }
+}
+
+internal fun sharePlainText(context: Context, subject: String, text: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, "$subject\n$text")
+    }
+    context.startActivity(Intent.createChooser(send, "Share"))
 }
