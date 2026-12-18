@@ -32,14 +32,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -438,50 +443,56 @@ private fun AppleMusicLyricsBody(
         }
     }
 
-    val listState = rememberLazyListState()
-    LaunchedEffect(activeIndex, source.provider) {
-        if (isSynced && activeIndex >= 0) {
-            listState.animateScrollToItem(
-                index = activeIndex,
-                scrollOffset = -180,
-            )
-        }
-    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val centerPadTop = if (isSynced) (maxHeight * 0.45f).coerceAtLeast(110.dp) else 24.dp
+        val centerPadBottom = if (isSynced) (maxHeight * 0.45f).coerceAtLeast(140.dp) else 100.dp
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        itemsIndexed(source.lines, key = { idx, line -> "${idx}_${line.startMs}" }) { idx, line ->
-            val distance = if (isSynced && activeIndex >= 0) abs(idx - activeIndex) else 0
-            AppleMusicLyricLine(
-                line = line,
-                isSynced = isSynced,
-                isActive = isSynced && idx == activeIndex,
-                isPast = isSynced && idx < activeIndex,
-                distanceFromActive = distance,
-                positionMs = posMs,
-                focusBlurEnabled = focusBlurEnabled,
-                karaokeWordSyncEnabled = karaokeWordSyncEnabled,
-                lyricsSize = lyricsSize,
-                onClick = {
-                    if (isSynced && line.startMs >= 0) {
-                        onSeekTo(line.startMs.toLong())
-                    }
-                },
-            )
-        }
-
-        if (source.songwriters.isNotEmpty()) {
-            item(key = "songwriters_footer") {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Written by ${source.songwriters.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.45f),
+        val listState = rememberLazyListState()
+        LaunchedEffect(activeIndex, source.provider, isSynced) {
+            if (isSynced && activeIndex >= 0) {
+                listState.animateScrollToItem(
+                    index = activeIndex,
+                    scrollOffset = 0,
                 )
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = centerPadTop, bottom = centerPadBottom),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            itemsIndexed(source.lines, key = { idx, line -> "${idx}_${line.startMs}" }) { idx, line ->
+                val distance = if (isSynced && activeIndex >= 0) abs(idx - activeIndex) else 0
+                AppleMusicLyricLine(
+                    line = line,
+                    isSynced = isSynced,
+                    isActive = isSynced && idx == activeIndex,
+                    isPast = isSynced && idx < activeIndex,
+                    distanceFromActive = distance,
+                    positionMs = posMs,
+                    focusBlurEnabled = focusBlurEnabled,
+                    karaokeWordSyncEnabled = karaokeWordSyncEnabled,
+                    lyricsSize = lyricsSize,
+                    onClick = {
+                        if (isSynced && line.startMs >= 0) {
+                            onSeekTo(line.startMs.toLong())
+                        }
+                    },
+                )
+            }
+
+            if (source.songwriters.isNotEmpty()) {
+                item(key = "songwriters_footer") {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Written by ${source.songwriters.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
             }
         }
     }
@@ -501,29 +512,83 @@ private fun AppleMusicLyricLine(
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (!isSynced || isActive) 1.0f else 0.94f,
-        animationSpec = tween(durationMillis = 280),
+        targetValue = when {
+            !isSynced -> 1.0f
+            isActive -> 1.03f
+            distanceFromActive == 1 -> 0.96f
+            else -> 0.92f
+        },
+        animationSpec = tween(durationMillis = 320),
         label = "lyric_scale",
     )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 360),
+        label = "lyric_glow",
+    )
+    val targetAlpha = when {
+        !isSynced -> 0.92f
+        isActive -> 1.0f
+        distanceFromActive == 1 -> if (isPast) 0.36f else 0.48f
+        distanceFromActive == 2 -> if (isPast) 0.22f else 0.30f
+        distanceFromActive == 3 -> if (isPast) 0.14f else 0.19f
+        distanceFromActive == 4 -> 0.10f
+        else -> 0.06f
+    }
     val lineColor by animateColorAsState(
-        targetValue = when {
-            !isSynced -> Color.White.copy(alpha = 0.92f)
-            isActive -> Color.White
-            isPast -> Color.White.copy(alpha = 0.28f)
-            else -> Color.White.copy(alpha = 0.38f)
-        },
-        animationSpec = tween(durationMillis = 260),
+        targetValue = Color.White.copy(alpha = targetAlpha),
+        animationSpec = tween(durationMillis = 300),
         label = "lyric_color",
     )
 
-    val blurRadius = if (focusBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isSynced && !isActive && distanceFromActive >= 2) {
-        1.4.dp
+    val blurRadius = if (focusBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isSynced && !isActive) {
+        when (distanceFromActive) {
+            1 -> 0.dp
+            2 -> 0.9.dp
+            3 -> 1.6.dp
+            else -> 2.4.dp
+        }
     } else {
         0.dp
     }
 
+    val activeSp = lyricsSize.activeSp + 3f
+    val inactiveSp = if (!isSynced) (lyricsSize.inactiveSp - 4f) else (lyricsSize.inactiveSp - 3f)
+    val activeGlowShadow = remember {
+        Shadow(
+            color = Color(0x99CCF6FF),
+            offset = Offset.Zero,
+            blurRadius = 22f,
+        )
+    }
+
     val rowModifier = Modifier
         .fillMaxWidth()
+        .drawBehind {
+            if (glowAlpha > 0.01f) {
+                val center = Offset(size.width * 0.36f, size.height * 0.5f)
+                val rx = size.width * 0.56f
+                val ry = (size.height * 1.15f).coerceAtLeast(110f)
+                withTransform({
+                    translate(left = center.x, top = center.y)
+                    scale(scaleX = 1f, scaleY = ry / rx, pivot = Offset.Zero)
+                }) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to Color(0xFFB5F6FF).copy(alpha = 0.26f * glowAlpha),
+                            0.38f to Color(0xFF5AD5E6).copy(alpha = 0.13f * glowAlpha),
+                            0.72f to Color(0xFF2B8C99).copy(alpha = 0.04f * glowAlpha),
+                            1.0f to Color.Transparent,
+                            center = Offset.Zero,
+                            radius = rx,
+                        ),
+                        radius = rx,
+                        center = Offset.Zero,
+                    )
+                }
+            }
+        }
+        .padding(horizontal = 24.dp, vertical = 4.dp)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -536,7 +601,6 @@ private fun AppleMusicLyricLine(
             enabled = isSynced && line.startMs >= 0,
             onClick = onClick,
         )
-        .padding(vertical = 2.dp)
 
     Box(modifier = rowModifier) {
         if (line.instrumental) {
@@ -554,7 +618,6 @@ private fun AppleMusicLyricLine(
             val mainParts = line.parts.filter { !it.isBg }
             val bgParts = line.parts.filter { it.isBg }
             val activeParts = if (mainParts.isNotEmpty()) mainParts else line.parts
-            val activeSp = lyricsSize.activeSp
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val annotatedMain = buildAnnotatedString {
@@ -564,6 +627,15 @@ private fun AppleMusicLyricLine(
                             SpanStyle(
                                 color = Color.White.copy(alpha = alpha),
                                 fontWeight = FontWeight.ExtraBold,
+                                shadow = if (alpha > 0.55f) {
+                                    Shadow(
+                                        color = Color(0xAAFFFFFF).copy(alpha = alpha * 0.65f),
+                                        offset = Offset.Zero,
+                                        blurRadius = 20f,
+                                    )
+                                } else {
+                                    null
+                                },
                             )
                         ) {
                             append(part.text)
@@ -598,14 +670,15 @@ private fun AppleMusicLyricLine(
                 }
             }
         } else {
-            val inactiveSp = if (!isSynced) (lyricsSize.inactiveSp - 4f) else lyricsSize.inactiveSp
+            val lineSp = if (isActive) activeSp else inactiveSp
             Text(
                 text = line.text,
-                fontSize = inactiveSp.sp,
-                lineHeight = (inactiveSp + 7f).sp,
+                fontSize = lineSp.sp,
+                lineHeight = (lineSp + 7f).sp,
                 letterSpacing = (-0.3).sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                 color = lineColor,
+                style = if (isActive) TextStyle(shadow = activeGlowShadow) else LocalTextStyle.current,
             )
         }
     }
