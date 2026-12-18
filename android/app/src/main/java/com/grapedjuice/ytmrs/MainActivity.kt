@@ -29,7 +29,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -94,6 +96,8 @@ import uniffi.ytm_android_bindings.CollectionDetailInfo
 import uniffi.ytm_android_bindings.CollectionTrackItem
 import uniffi.ytm_android_bindings.HomeChipItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
+import uniffi.ytm_android_bindings.SearchFilterValue
+import uniffi.ytm_android_bindings.SearchResponseInfo
 import uniffi.ytm_android_bindings.TrackItem
 import uniffi.ytm_android_bindings.TrackRatingValue
 import uniffi.ytm_android_bindings.YtmBridge
@@ -107,9 +111,11 @@ private const val YT_HOME_URL = "https://www.youtube.com/"
 
 data class PlayerUiState(
     val query: String = "",
+    val searchFilter: SearchFilterValue = SearchFilterValue.EVERYTHING,
     val isSearching: Boolean = false,
     val isResolvingStream: Boolean = false,
     val results: List<TrackItem> = emptyList(),
+    val searchResponse: SearchResponseInfo? = null,
     val currentTrack: TrackItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -1361,23 +1367,37 @@ class MainViewModel(
         mc.shuffleModeEnabled = !mc.shuffleModeEnabled
     }
 
+    fun selectSearchFilter(filter: SearchFilterValue) {
+        if (_state.value.searchFilter == filter) return
+        _state.update { it.copy(searchFilter = filter) }
+        if (_state.value.query.trim().isNotEmpty()) {
+            search()
+        }
+    }
+
     fun search(autoplayFirst: Boolean = false) {
         val q = _state.value.query.trim()
         if (q.isEmpty()) return
+        val filter = if (autoplayFirst) SearchFilterValue.SONGS else _state.value.searchFilter
         viewModelScope.launch {
             _state.update { it.copy(isSearching = true, error = null) }
             try {
-                val items = withContext(Dispatchers.IO) { bridge.search(q) }
-                android.util.Log.i("ytm-rs", "search -> ${items.size} tracks")
+                val res = withContext(Dispatchers.IO) { bridge.searchFiltered(q, filter) }
+                val empty = res.isEmptyFor(filter)
+                android.util.Log.i(
+                    "ytm-rs",
+                    "search($filter) -> tracks=${res.tracks.size}, cards=${res.cards.size}"
+                )
                 _state.update {
                     it.copy(
                         isSearching = false,
-                        results = items,
-                        statusNote = if (items.isEmpty()) "No songs found for \"$q\"" else null
+                        results = res.tracks,
+                        searchResponse = res,
+                        statusNote = if (empty) "No results found for \"$q\"" else null,
                     )
                 }
-                if (autoplayFirst && items.isNotEmpty()) {
-                    playTrack(items.first())
+                if (autoplayFirst && res.tracks.isNotEmpty()) {
+                    playTrack(res.tracks.first())
                 }
             } catch (e: Throwable) {
                 android.util.Log.e("ytm-rs", "search failed", e)
@@ -2013,9 +2033,7 @@ fun YtmScreen(
                         )
 
                         AppTab.SEARCH -> Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp)
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             Spacer(Modifier.height(4.dp))
                             Surface(
@@ -2023,6 +2041,7 @@ fun YtmScreen(
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                                     .border(1.dp, YtmPalette.GlassChipBorder, RoundedCornerShape(24.dp)),
                             ) {
                                 TextField(
@@ -2070,49 +2089,65 @@ fun YtmScreen(
                                 )
                             }
 
+                            Spacer(Modifier.height(10.dp))
+
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(SEARCH_FILTER_CHIPS, key = { it.first.name }) { (filter, label) ->
+                                    GlassFilterChip(
+                                        text = label,
+                                        selected = state.searchFilter == filter,
+                                        onClick = {
+                                            keyboard?.hide()
+                                            viewModel.selectSearchFilter(filter)
+                                        },
+                                    )
+                                }
+                            }
+
                             if (state.isSearching) {
                                 Spacer(Modifier.height(8.dp))
                                 LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
                                     color = Color.White,
                                     trackColor = YtmPalette.GlassChip,
                                 )
                             }
 
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
 
-                            if (state.results.isEmpty() && !state.isSearching) {
+                            val res = state.searchResponse
+                            val hasContent = res != null && !res.isEmptyFor(state.searchFilter)
+
+                            if (!hasContent && !state.isSearching) {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = state.statusNote ?: "Search for any song to play",
+                                        text = state.statusNote ?: "Search songs, albums, artists, or playlists",
                                         color = YtmPalette.TextSecondary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    contentPadding = PaddingValues(bottom = 16.dp)
-                                ) {
-                                    items(state.results, key = { it.id }) { track ->
-                                        val active = state.currentTrack?.id == track.id
-                                        LibraryTrackRow(
-                                            track = track,
-                                            active = active,
-                                            onClick = { viewModel.playTrack(track) },
-                                            menuActions = listOf(
-                                                TrackMenuAction("Play next") { viewModel.playNext(track) },
-                                                TrackMenuAction("Add to queue") { viewModel.addToQueue(track) },
-                                                TrackMenuAction("Like song") { viewModel.setTrackLike(track, true) },
-                                                TrackMenuAction("Add to playlist") { viewModel.openAddToPlaylist(track) },
-                                            ),
-                                        )
-                                    }
-                                }
+                            } else if (res != null) {
+                                SearchResultsContent(
+                                    filter = state.searchFilter,
+                                    response = res,
+                                    currentTrackId = state.currentTrack?.id,
+                                    onPlayTrack = viewModel::playTrack,
+                                    onPlayNext = viewModel::playNext,
+                                    onAddToQueue = viewModel::addToQueue,
+                                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                                    onAddToPlaylist = viewModel::openAddToPlaylist,
+                                    onOpenCard = viewModel::openCard,
+                                    onSelectFilter = viewModel::selectSearchFilter,
+                                )
                             }
                         }
 
@@ -2513,4 +2548,224 @@ private fun formatSecs(totalSecs: Long): String {
     val m = s / 60
     val rem = s % 60
     return "%d:%02d".format(m, rem)
+}
+
+private val SEARCH_FILTER_CHIPS = listOf(
+    SearchFilterValue.EVERYTHING to "Everything",
+    SearchFilterValue.SONGS to "Songs",
+    SearchFilterValue.ALBUMS to "Albums",
+    SearchFilterValue.ARTISTS to "Artists",
+    SearchFilterValue.PLAYLISTS to "Playlists",
+    SearchFilterValue.COMMUNITY to "Community playlists",
+)
+
+private fun SearchResponseInfo.isEmptyFor(filter: SearchFilterValue): Boolean = when (filter) {
+    SearchFilterValue.EVERYTHING -> {
+        top == null &&
+            tracks.isEmpty() &&
+            albums.isEmpty() &&
+            artists.isEmpty() &&
+            playlists.isEmpty() &&
+            community.isEmpty()
+    }
+    SearchFilterValue.SONGS -> tracks.isEmpty()
+    SearchFilterValue.ALBUMS,
+    SearchFilterValue.ARTISTS,
+    SearchFilterValue.PLAYLISTS,
+    SearchFilterValue.COMMUNITY -> cards.isEmpty()
+}
+
+@Composable
+private fun SearchResultsContent(
+    filter: SearchFilterValue,
+    response: SearchResponseInfo,
+    currentTrackId: String?,
+    onPlayTrack: (TrackItem) -> Unit,
+    onPlayNext: (TrackItem) -> Unit,
+    onAddToQueue: (TrackItem) -> Unit,
+    onLikeTrack: (TrackItem) -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit,
+    onOpenCard: (CardItem) -> Unit,
+    onSelectFilter: (SearchFilterValue) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(bottom = 20.dp),
+    ) {
+        if (filter == SearchFilterValue.EVERYTHING) {
+            response.top?.let { topCard ->
+                item(key = "search_top_hdr") {
+                    SearchSectionHeader(title = "Top result", onSeeAll = null)
+                }
+                item(key = "search_top_card") {
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        CardListRow(card = topCard, onClick = { onOpenCard(topCard) })
+                    }
+                }
+            }
+
+            if (response.tracks.isNotEmpty()) {
+                item(key = "search_songs_hdr") {
+                    SearchSectionHeader(
+                        title = "Songs",
+                        onSeeAll = if (response.tracks.size > 5) {
+                            { onSelectFilter(SearchFilterValue.SONGS) }
+                        } else null,
+                    )
+                }
+                itemsIndexed(
+                    response.tracks.take(5),
+                    key = { idx, t -> "top_song_${idx}_${t.id}" },
+                ) { _, track ->
+                    val menuActions = remember(track.id) {
+                        listOf(
+                            TrackMenuAction("Play next") { onPlayNext(track) },
+                            TrackMenuAction("Add to queue") { onAddToQueue(track) },
+                            TrackMenuAction("Like song") { onLikeTrack(track) },
+                            TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
+                        )
+                    }
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        LibraryTrackRow(
+                            track = track,
+                            active = currentTrackId == track.id,
+                            onClick = { onPlayTrack(track) },
+                            menuActions = menuActions,
+                        )
+                    }
+                }
+            }
+
+            if (response.albums.isNotEmpty()) {
+                item(key = "search_albums_hdr") {
+                    SearchSectionHeader(
+                        title = "Albums",
+                        onSeeAll = { onSelectFilter(SearchFilterValue.ALBUMS) },
+                    )
+                }
+                item(key = "search_albums_row") {
+                    SearchCardCarousel(cards = response.albums, onOpenCard = onOpenCard)
+                }
+            }
+
+            if (response.artists.isNotEmpty()) {
+                item(key = "search_artists_hdr") {
+                    SearchSectionHeader(
+                        title = "Artists",
+                        onSeeAll = { onSelectFilter(SearchFilterValue.ARTISTS) },
+                    )
+                }
+                item(key = "search_artists_row") {
+                    SearchCardCarousel(cards = response.artists, onOpenCard = onOpenCard)
+                }
+            }
+
+            if (response.playlists.isNotEmpty()) {
+                item(key = "search_playlists_hdr") {
+                    SearchSectionHeader(
+                        title = "Playlists",
+                        onSeeAll = { onSelectFilter(SearchFilterValue.PLAYLISTS) },
+                    )
+                }
+                item(key = "search_playlists_row") {
+                    SearchCardCarousel(cards = response.playlists, onOpenCard = onOpenCard)
+                }
+            }
+
+            if (response.community.isNotEmpty()) {
+                item(key = "search_community_hdr") {
+                    SearchSectionHeader(
+                        title = "Community playlists",
+                        onSeeAll = { onSelectFilter(SearchFilterValue.COMMUNITY) },
+                    )
+                }
+                item(key = "search_community_row") {
+                    SearchCardCarousel(cards = response.community, onOpenCard = onOpenCard)
+                }
+            }
+        } else if (filter == SearchFilterValue.SONGS) {
+            itemsIndexed(
+                response.tracks,
+                key = { idx, t -> "song_${idx}_${t.id}" },
+            ) { _, track ->
+                val menuActions = remember(track.id) {
+                    listOf(
+                        TrackMenuAction("Play next") { onPlayNext(track) },
+                        TrackMenuAction("Add to queue") { onAddToQueue(track) },
+                        TrackMenuAction("Like song") { onLikeTrack(track) },
+                        TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
+                    )
+                }
+                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    LibraryTrackRow(
+                        track = track,
+                        active = currentTrackId == track.id,
+                        onClick = { onPlayTrack(track) },
+                        menuActions = menuActions,
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(
+                response.cards,
+                key = { idx, card -> "card_${idx}_${card.kind}_${card.id}" },
+            ) { _, card ->
+                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    CardListRow(card = card, onClick = { onOpenCard(card) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSectionHeader(
+    title: String,
+    onSeeAll: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = YtmPalette.TextPrimary,
+        )
+        if (onSeeAll != null) {
+            Text(
+                text = "See all",
+                style = MaterialTheme.typography.labelLarge,
+                color = YtmPalette.TextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onSeeAll)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchCardCarousel(
+    cards: List<CardItem>,
+    onOpenCard: (CardItem) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(
+            cards,
+            key = { idx, card -> "${idx}_${card.kind}_${card.id}" },
+            contentType = { _, _ -> "search_card" },
+        ) { _, card ->
+            CompactCardTile(card = card, onClick = { onOpenCard(card) })
+        }
+    }
 }

@@ -79,6 +79,27 @@ pub struct CardResult {
     pub song: Option<TrackResult>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchFilter {
+    Everything,
+    Songs,
+    Albums,
+    Artists,
+    Playlists,
+    Community,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SearchResponse {
+    pub top: Option<CardResult>,
+    pub tracks: Vec<TrackResult>,
+    pub albums: Vec<CardResult>,
+    pub artists: Vec<CardResult>,
+    pub playlists: Vec<CardResult>,
+    pub community: Vec<CardResult>,
+    pub cards: Vec<CardResult>,
+}
+
 impl CardResult {
     pub fn from_card(c: &Card) -> Self {
         let (id, kind, song) = match &c.target {
@@ -392,6 +413,105 @@ impl YtmClient {
         let auth = !settings.private_mode && self.api.account().is_some();
         let tracks = ytm::search_songs(&self.api, query, auth).await?;
         Ok(tracks.iter().map(TrackResult::from_track).collect())
+    }
+
+    pub async fn search_filtered(
+        &self,
+        query: &str,
+        filter: SearchFilter,
+    ) -> anyhow::Result<SearchResponse> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(SearchResponse::default());
+        }
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.api.account().is_some();
+
+        match filter {
+            SearchFilter::Songs => {
+                let tracks = ytm::search_songs(&self.api, query, auth).await?;
+                Ok(SearchResponse {
+                    tracks: tracks.iter().map(TrackResult::from_track).collect(),
+                    ..Default::default()
+                })
+            }
+            SearchFilter::Albums => {
+                let cards = ytm::search_cards(&self.api, query, ytm::Filter::Albums, auth).await?;
+                Ok(SearchResponse {
+                    cards: cards.iter().map(CardResult::from_card).collect(),
+                    ..Default::default()
+                })
+            }
+            SearchFilter::Artists => {
+                let cards = ytm::search_cards(&self.api, query, ytm::Filter::Artists, auth).await?;
+                Ok(SearchResponse {
+                    cards: cards.iter().map(CardResult::from_card).collect(),
+                    ..Default::default()
+                })
+            }
+            SearchFilter::Playlists => {
+                let cards =
+                    ytm::search_cards(&self.api, query, ytm::Filter::Playlists, auth).await?;
+                Ok(SearchResponse {
+                    cards: cards.iter().map(CardResult::from_card).collect(),
+                    ..Default::default()
+                })
+            }
+            SearchFilter::Community => {
+                let cards =
+                    ytm::search_cards(&self.api, query, ytm::Filter::Community, auth).await?;
+                Ok(SearchResponse {
+                    cards: cards
+                        .iter()
+                        .filter(|c| matches!(c.target, Target::Playlist(_)))
+                        .map(CardResult::from_card)
+                        .collect(),
+                    ..Default::default()
+                })
+            }
+            SearchFilter::Everything => {
+                let (lead, songs, al, ar, pl, cm) = tokio::join!(
+                    ytm::search_lead(&self.api, query, auth),
+                    ytm::search_songs(&self.api, query, auth),
+                    ytm::search_cards(&self.api, query, ytm::Filter::Albums, auth),
+                    ytm::search_cards(&self.api, query, ytm::Filter::Artists, auth),
+                    ytm::search_cards(&self.api, query, ytm::Filter::Playlists, auth),
+                    ytm::search_cards(&self.api, query, ytm::Filter::Community, auth),
+                );
+                let songs = songs?;
+                let lead = lead.unwrap_or_default();
+                let albums_src = if !lead.albums.is_empty() {
+                    lead.albums
+                } else {
+                    al.unwrap_or_default()
+                };
+                let artists_src = if !lead.artists.is_empty() {
+                    lead.artists
+                } else {
+                    ar.unwrap_or_default()
+                };
+                let playlists_src = if !lead.playlists.is_empty() {
+                    lead.playlists
+                } else {
+                    pl.unwrap_or_default()
+                };
+                let community_src: Vec<Card> = cm
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|c| matches!(c.target, Target::Playlist(_)))
+                    .collect();
+
+                Ok(SearchResponse {
+                    top: lead.top.as_ref().map(CardResult::from_card),
+                    tracks: songs.iter().map(TrackResult::from_track).collect(),
+                    albums: albums_src.iter().map(CardResult::from_card).collect(),
+                    artists: artists_src.iter().map(CardResult::from_card).collect(),
+                    playlists: playlists_src.iter().map(CardResult::from_card).collect(),
+                    community: community_src.iter().map(CardResult::from_card).collect(),
+                    cards: Vec::new(),
+                })
+            }
+        }
     }
 
     async fn is_premium(&self, session: &Session) -> bool {

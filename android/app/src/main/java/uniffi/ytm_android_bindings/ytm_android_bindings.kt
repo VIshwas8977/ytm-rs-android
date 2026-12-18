@@ -774,6 +774,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -834,6 +836,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_albums(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_playlists(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_filtered(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_artist_subscribed(
 ): Short
@@ -949,6 +953,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_saved_albums(`ptr`: Pointer,
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_saved_playlists(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search_filtered(`ptr`: Pointer,`query`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_set_artist_subscribed(`ptr`: Pointer,`channelId`: RustBuffer.ByValue,`subscribed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1155,6 +1161,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_search() != 40227.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_filtered() != 13937.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_artist_subscribed() != 40050.toShort()) {
@@ -1640,6 +1649,8 @@ public interface YtmBridgeInterface {
     
     fun `search`(`query`: kotlin.String): List<TrackItem>
     
+    fun `searchFiltered`(`query`: kotlin.String, `filter`: SearchFilterValue): SearchResponseInfo
+    
     fun `setArtistSubscribed`(`channelId`: kotlin.String, `subscribed`: kotlin.Boolean)
     
     fun `setAuthCookies`(`cookieString`: kotlin.String): AccountInfo
@@ -2027,6 +2038,19 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     uniffiRustCallWithError(YtmException) { _status ->
     UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_search(
         it, FfiConverterString.lower(`query`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(YtmException::class)override fun `searchFiltered`(`query`: kotlin.String, `filter`: SearchFilterValue): SearchResponseInfo {
+            return FfiConverterTypeSearchResponseInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_search_filtered(
+        it, FfiConverterString.lower(`query`),FfiConverterTypeSearchFilterValue.lower(`filter`),_status)
 }
     }
     )
@@ -2829,6 +2853,58 @@ public object FfiConverterTypeResolvedStreamInfo: FfiConverterRustBuffer<Resolve
 
 
 
+data class SearchResponseInfo (
+    var `top`: CardItem?, 
+    var `tracks`: List<TrackItem>, 
+    var `albums`: List<CardItem>, 
+    var `artists`: List<CardItem>, 
+    var `playlists`: List<CardItem>, 
+    var `community`: List<CardItem>, 
+    var `cards`: List<CardItem>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchResponseInfo: FfiConverterRustBuffer<SearchResponseInfo> {
+    override fun read(buf: ByteBuffer): SearchResponseInfo {
+        return SearchResponseInfo(
+            FfiConverterOptionalTypeCardItem.read(buf),
+            FfiConverterSequenceTypeTrackItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SearchResponseInfo) = (
+            FfiConverterOptionalTypeCardItem.allocationSize(value.`top`) +
+            FfiConverterSequenceTypeTrackItem.allocationSize(value.`tracks`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`albums`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`artists`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`playlists`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`community`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`cards`)
+    )
+
+    override fun write(value: SearchResponseInfo, buf: ByteBuffer) {
+            FfiConverterOptionalTypeCardItem.write(value.`top`, buf)
+            FfiConverterSequenceTypeTrackItem.write(value.`tracks`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`albums`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`artists`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`playlists`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`community`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`cards`, buf)
+    }
+}
+
+
+
 data class TrackItem (
     var `id`: kotlin.String, 
     var `title`: kotlin.String, 
@@ -3007,6 +3083,40 @@ public object FfiConverterTypeLyricsSyncModeValue: FfiConverterRustBuffer<Lyrics
     override fun allocationSize(value: LyricsSyncModeValue) = 4UL
 
     override fun write(value: LyricsSyncModeValue, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class SearchFilterValue {
+    
+    EVERYTHING,
+    SONGS,
+    ALBUMS,
+    ARTISTS,
+    PLAYLISTS,
+    COMMUNITY;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchFilterValue: FfiConverterRustBuffer<SearchFilterValue> {
+    override fun read(buf: ByteBuffer) = try {
+        SearchFilterValue.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SearchFilterValue) = 4UL
+
+    override fun write(value: SearchFilterValue, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3260,6 +3370,38 @@ public object FfiConverterOptionalTypeAccountInfo: FfiConverterRustBuffer<Accoun
         } else {
             buf.put(1)
             FfiConverterTypeAccountInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeCardItem: FfiConverterRustBuffer<CardItem?> {
+    override fun read(buf: ByteBuffer): CardItem? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCardItem.read(buf)
+    }
+
+    override fun allocationSize(value: CardItem?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCardItem.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CardItem?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCardItem.write(value, buf)
         }
     }
 }

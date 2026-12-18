@@ -242,6 +242,54 @@ pub struct HomeFeedInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchFilterValue {
+    Everything,
+    Songs,
+    Albums,
+    Artists,
+    Playlists,
+    Community,
+}
+
+impl From<SearchFilterValue> for ytm_core::client::SearchFilter {
+    fn from(v: SearchFilterValue) -> Self {
+        match v {
+            SearchFilterValue::Everything => Self::Everything,
+            SearchFilterValue::Songs => Self::Songs,
+            SearchFilterValue::Albums => Self::Albums,
+            SearchFilterValue::Artists => Self::Artists,
+            SearchFilterValue::Playlists => Self::Playlists,
+            SearchFilterValue::Community => Self::Community,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SearchResponseInfo {
+    pub top: Option<CardItem>,
+    pub tracks: Vec<TrackItem>,
+    pub albums: Vec<CardItem>,
+    pub artists: Vec<CardItem>,
+    pub playlists: Vec<CardItem>,
+    pub community: Vec<CardItem>,
+    pub cards: Vec<CardItem>,
+}
+
+impl From<ytm_core::client::SearchResponse> for SearchResponseInfo {
+    fn from(r: ytm_core::client::SearchResponse) -> Self {
+        Self {
+            top: r.top.map(Into::into),
+            tracks: r.tracks.into_iter().map(Into::into).collect(),
+            albums: r.albums.into_iter().map(Into::into).collect(),
+            artists: r.artists.into_iter().map(Into::into).collect(),
+            playlists: r.playlists.into_iter().map(Into::into).collect(),
+            community: r.community.into_iter().map(Into::into).collect(),
+            cards: r.cards.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LyricsSyncModeValue {
     None,
     Line,
@@ -453,6 +501,17 @@ impl YtmBridge {
     pub fn search(&self, query: String) -> Result<Vec<TrackItem>, YtmError> {
         let items = self.rt.block_on(self.client.search(&query))?;
         Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn search_filtered(
+        &self,
+        query: String,
+        filter: SearchFilterValue,
+    ) -> Result<SearchResponseInfo, YtmError> {
+        let res = self
+            .rt
+            .block_on(self.client.search_filtered(&query, filter.into()))?;
+        Ok(res.into())
     }
 
     pub fn resolve_stream(&self, video_id: String) -> Result<ResolvedStreamInfo, YtmError> {

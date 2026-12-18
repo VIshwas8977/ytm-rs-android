@@ -789,7 +789,7 @@ fun LibraryTrackRow(
 }
 
 @Composable
-private fun CardListRow(card: CardItem, onClick: () -> Unit) {
+internal fun CardListRow(card: CardItem, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -319,7 +319,7 @@ fun SettingsScreen(
                         }.getOrNull() ?: "0.4.2-android.2"
                     }
                     Text(
-                        text = "ytm-rs Android v$appVersion (GPL-3.0-only) · Port of grapedjuice/ytm-rs",
+                        text = "ytm-rs Android v$appVersion (GPL-3.0-only)",
                         style = MaterialTheme.typography.bodySmall,
                         color = YtmPalette.TextSecondary,
                         modifier = Modifier.padding(top = 10.dp),
