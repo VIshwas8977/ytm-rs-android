@@ -1,44 +1,57 @@
 package com.grapedjuice.ytmrs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import uniffi.ytm_android_bindings.CollectionDetailInfo
 import uniffi.ytm_android_bindings.CreditSectionItem
+import uniffi.ytm_android_bindings.PlaylistSortItem
 import uniffi.ytm_android_bindings.TrackItem
 
 internal val SheetSurfaceColor = Color(0xFF121212)
@@ -391,6 +404,301 @@ fun SongCreditsDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = Color.White)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaylistOverflowBottomSheet(
+    detail: CollectionDetailInfo,
+    isPinnedToSpeedDial: Boolean,
+    hasTracks: Boolean,
+    onDismiss: () -> Unit,
+    onEditPlaylist: () -> Unit,
+    onPlayNext: () -> Unit,
+    onShare: () -> Unit,
+    onShufflePlay: () -> Unit,
+    onOpenSortPicker: () -> Unit,
+    onFindInPlaylist: () -> Unit,
+    onStartMix: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onSaveToPlaylist: () -> Unit,
+    onDeletePlaylist: () -> Unit,
+    onUnpinSpeedDial: () -> Unit,
+) {
+    val activeSortLabel = remember(detail.sorts) {
+        detail.sorts.firstOrNull { it.selected }?.name ?: "Manual ordering"
+    }
+    val canSort = detail.owned && detail.sorts.isNotEmpty()
+    val canStartMix = !detail.mixId.isNullOrBlank() || hasTracks
+    val metaLine = remember(detail) {
+        val countNum = detail.count?.toInt() ?: detail.tracks.size
+        val parts = mutableListOf<String>()
+        if (detail.artists.isNotBlank()) parts += detail.artists
+        if (detail.subtitle.isNotBlank() &&
+            !detail.subtitle.equals(detail.artists, ignoreCase = true) &&
+            !detail.subtitle.equals("Playlist", ignoreCase = true)
+        ) {
+            parts += detail.subtitle
+        }
+        val trackText = "$countNum track${if (countNum == 1) "" else "s"}"
+        if (parts.none { it.contains("track", ignoreCase = true) || it.contains("song", ignoreCase = true) }) {
+            parts += trackText
+        }
+        parts.distinct().joinToString(" · ")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SheetSurfaceColor,
+        contentColor = Color.White,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(modifier = Modifier.size(156.dp)) {
+                    AsyncImage(
+                        model = highResArtworkUrl(detail.thumbnailUrl, 600),
+                        contentDescription = detail.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(YtmPalette.SurfaceElevated),
+                    )
+                    if (detail.owned) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xD92B2B2E))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable {
+                                    onDismiss()
+                                    onEditPlaylist()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit playlist",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = detail.title.ifBlank { if (detail.isAlbum) "Album" else "Playlist" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (metaLine.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = YtmPalette.TextPrimary,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OverflowActionTile(
+                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                    label = "Play next",
+                    enabled = hasTracks,
+                    onClick = {
+                        onDismiss()
+                        onPlayNext()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                OverflowActionTile(
+                    icon = Icons.Default.Share,
+                    label = "Share",
+                    onClick = {
+                        onDismiss()
+                        onShare()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            OverflowMenuRow(
+                icon = Icons.Default.Shuffle,
+                label = "Shuffle play",
+                enabled = hasTracks,
+                onClick = {
+                    onDismiss()
+                    onShufflePlay()
+                },
+            )
+            OverflowMenuRow(
+                icon = Icons.AutoMirrored.Filled.Sort,
+                label = "Sort: $activeSortLabel",
+                enabled = canSort,
+                onClick = {
+                    onDismiss()
+                    onOpenSortPicker()
+                },
+            )
+            OverflowMenuRow(
+                icon = Icons.Default.Search,
+                label = "Find in playlist",
+                enabled = hasTracks,
+                onClick = {
+                    onDismiss()
+                    onFindInPlaylist()
+                },
+            )
+            OverflowMenuRow(
+                icon = Icons.Default.Radio,
+                label = "Start mix",
+                enabled = canStartMix,
+                onClick = {
+                    onDismiss()
+                    onStartMix()
+                },
+            )
+            OverflowMenuRow(
+                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                label = "Add to queue",
+                enabled = hasTracks,
+                onClick = {
+                    onDismiss()
+                    onAddToQueue()
+                },
+            )
+            OverflowMenuRow(
+                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                label = "Save to playlist",
+                enabled = hasTracks,
+                onClick = {
+                    onDismiss()
+                    onSaveToPlaylist()
+                },
+            )
+            if (detail.owned) {
+                OverflowMenuRow(
+                    icon = Icons.Default.DeleteOutline,
+                    label = "Delete playlist",
+                    onClick = {
+                        onDismiss()
+                        onDeletePlaylist()
+                    },
+                )
+            }
+            if (isPinnedToSpeedDial) {
+                OverflowMenuRow(
+                    icon = Icons.Default.PushPin,
+                    label = "Unpin from Speed dial",
+                    onClick = {
+                        onDismiss()
+                        onUnpinSpeedDial()
+                    },
+                )
+            }
+            OverflowMenuRow(
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                label = "Help & feedback",
+                enabled = false,
+                onClick = {},
+            )
+        }
+    }
+}
+
+@Composable
+fun PlaylistSortDialog(
+    sorts: List<PlaylistSortItem>,
+    onDismiss: () -> Unit,
+    onSelectSort: (PlaylistSortItem) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SheetSurfaceColor,
+        titleContentColor = Color.White,
+        textContentColor = YtmPalette.TextPrimary,
+        title = { Text("Sort playlist", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                sorts.forEach { sort ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onDismiss()
+                                onSelectSort(sort)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = sort.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (sort.selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color.White)
             }
         },
     )

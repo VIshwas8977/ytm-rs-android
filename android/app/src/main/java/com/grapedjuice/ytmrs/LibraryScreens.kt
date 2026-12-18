@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -368,8 +370,25 @@ fun CollectionDetailScreen(
     onRemoveFromPlaylist: (CollectionTrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
     onOpenSongMenu: (TrackItem, (() -> Unit)?) -> Unit,
+    showFindBar: Boolean,
+    findQuery: String,
+    onFindQueryChange: (String) -> Unit,
+    onCloseFindBar: () -> Unit,
+    onOpenPlaylistMenu: () -> Unit,
 ) {
-    val tracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+    val visibleEntries = remember(detail.tracks, showFindBar, findQuery) {
+        val q = findQuery.trim()
+        if (!showFindBar || q.isEmpty()) {
+            detail.tracks
+        } else {
+            detail.tracks.filter { item ->
+                item.track.title.contains(q, ignoreCase = true) ||
+                    item.track.artists.contains(q, ignoreCase = true) ||
+                    (item.track.album?.contains(q, ignoreCase = true) == true)
+            }
+        }
+    }
+    val tracks = remember(visibleEntries) { visibleEntries.map { it.track } }
     var isSavedLocally by remember(detail.id) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -394,9 +413,6 @@ fun CollectionDetailScreen(
                 IconButton(onClick = onEditPlaylist) {
                     Icon(Icons.Default.Edit, contentDescription = "Edit playlist")
                 }
-                IconButton(onClick = onDeletePlaylist) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete playlist")
-                }
             } else {
                 val saveTarget = detail.saveId ?: detail.id.takeIf { !detail.isAlbum }
                 if (saveTarget != null) {
@@ -411,6 +427,52 @@ fun CollectionDetailScreen(
                         )
                     }
                 }
+            }
+            IconButton(onClick = onOpenPlaylistMenu) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Playlist options")
+            }
+        }
+
+        if (showFindBar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(YtmPalette.GlassChip),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = findQuery,
+                    onValueChange = onFindQueryChange,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Find in playlist", color = YtmPalette.TextSecondary) },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = YtmPalette.TextSecondary,
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = onCloseFindBar) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close find",
+                                tint = YtmPalette.TextSecondary,
+                            )
+                        }
+                    },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = YtmPalette.TextPrimary,
+                        unfocusedTextColor = YtmPalette.TextPrimary,
+                    ),
+                )
             }
         }
 
@@ -495,7 +557,7 @@ fun CollectionDetailScreen(
             }
 
             itemsIndexed(
-                detail.tracks,
+                visibleEntries,
                 key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
             ) { idx, item ->
                 LibraryTrackRow(
@@ -1060,7 +1122,7 @@ fun EditPlaylistDialog(
 
 @Composable
 fun AddToPlaylistDialog(
-    track: TrackItem,
+    headerLabel: String,
     playlists: List<CardItem>,
     isLoading: Boolean,
     onDismiss: () -> Unit,
@@ -1073,7 +1135,7 @@ fun AddToPlaylistDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "${track.title} — ${track.artists}",
+                    text = headerLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

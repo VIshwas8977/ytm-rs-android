@@ -98,6 +98,7 @@ import uniffi.ytm_android_bindings.CollectionDetailInfo
 import uniffi.ytm_android_bindings.CollectionTrackItem
 import uniffi.ytm_android_bindings.CreditSectionItem
 import uniffi.ytm_android_bindings.HomeChipItem
+import uniffi.ytm_android_bindings.PlaylistSortItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.SearchFilterValue
 import uniffi.ytm_android_bindings.SearchResponseInfo
@@ -170,6 +171,11 @@ data class PlayerUiState(
     val activeSongMenu: SongMenuTarget? = null,
     val activeSongMenuLiked: Boolean = false,
     val creditsDialog: CreditsDialogState? = null,
+    val activePlaylistMenu: CollectionDetailInfo? = null,
+    val sortPickerPlaylist: CollectionDetailInfo? = null,
+    val addTracksToPlaylistTarget: Pair<String, List<TrackItem>>? = null,
+    val playlistFindVisible: Boolean = false,
+    val playlistFindQuery: String = "",
     val showLyricsSheet: Boolean = false,
     val lyricsState: LyricsUiState = LyricsUiState(),
     val settings: AppSettings = AppSettings(),
@@ -691,6 +697,142 @@ class MainViewModel(
         }
     }
 
+    fun openPlaylistMenu(detail: CollectionDetailInfo) {
+        _state.update { it.copy(activePlaylistMenu = detail) }
+    }
+
+    fun dismissPlaylistMenu() {
+        _state.update { it.copy(activePlaylistMenu = null) }
+    }
+
+    fun openPlaylistSortPicker(detail: CollectionDetailInfo) {
+        _state.update { it.copy(sortPickerPlaylist = detail) }
+    }
+
+    fun dismissPlaylistSortPicker() {
+        _state.update { it.copy(sortPickerPlaylist = null) }
+    }
+
+    fun applyPlaylistSort(detail: CollectionDetailInfo, sort: PlaylistSortItem) {
+        _state.update { it.copy(detailLoading = true, detailError = null, statusNote = "Sorting \"${detail.title}\"...") }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.sortPlaylist(detail.id, sort.actionsJson)
+                    bridge.playlist(detail.id, null)
+                }
+            }.onSuccess { reloaded ->
+                _state.update { cur ->
+                    val nextStack = cur.detailStack.map { page ->
+                        if (page is DetailPage.Collection && page.detail.id == detail.id) {
+                            DetailPage.Collection(reloaded)
+                        } else page
+                    }
+                    cur.copy(
+                        detailLoading = false,
+                        detailStack = nextStack,
+                        statusNote = "Sorted by ${sort.name}",
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        detailLoading = false,
+                        detailError = "Sort failed: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun showPlaylistFindBar() {
+        _state.update { it.copy(playlistFindVisible = true, playlistFindQuery = "") }
+    }
+
+    fun updatePlaylistFindQuery(q: String) {
+        _state.update { it.copy(playlistFindQuery = q) }
+    }
+
+    fun closePlaylistFindBar() {
+        _state.update { it.copy(playlistFindVisible = false, playlistFindQuery = "") }
+    }
+
+    fun openAddPlaylistTracksToPlaylist(detail: CollectionDetailInfo) {
+        if (_state.value.account == null) {
+            openLogin()
+            return
+        }
+        val tracks = detail.tracks.map { it.track }
+        if (tracks.isEmpty()) return
+        _state.update { it.copy(addTracksToPlaylistTarget = detail.title to tracks) }
+        ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = false)
+    }
+
+    fun dismissAddTracksToPlaylist() {
+        _state.update { it.copy(addTracksToPlaylistTarget = null) }
+    }
+
+    fun saveTracksBatchToPlaylist(playlist: CardItem, tracks: List<TrackItem>) {
+        _state.update {
+            it.copy(
+                addTracksToPlaylistTarget = null,
+                statusNote = "Saving ${tracks.size} tracks to ${playlist.title}...",
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.addPlaylistTracks(playlist.id, tracks.map { t -> t.id }, true)
+                }
+            }.onSuccess {
+                _state.update { it.copy(statusNote = "Saved to ${playlist.title}") }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(error = "Save to playlist failed: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun playTracksNext(tracks: List<TrackItem>, label: String) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    if (mc.mediaItemCount == 0) {
+                        playTrackList(tracks, 0)
+                    } else {
+                        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+                        mc.addMediaItems(insertIndex, tracks.map(TrackMediaMapper::buildQueuedMediaItem))
+                        _state.update { it.copy(statusNote = "Playing \"$label\" next") }
+                    }
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(error = "Queue failed: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun addTracksToQueue(tracks: List<TrackItem>, label: String) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.Main) {
+                    val mc = awaitController()
+                    if (mc.mediaItemCount == 0) {
+                        playTrackList(tracks, 0)
+                    } else {
+                        mc.addMediaItems(tracks.map(TrackMediaMapper::buildQueuedMediaItem))
+                        _state.update { it.copy(statusNote = "Added \"$label\" to queue") }
+                    }
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(error = "Queue failed: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
     fun dismissCreditsDialog() {
         _state.update { it.copy(creditsDialog = null) }
     }
@@ -927,6 +1069,8 @@ class MainViewModel(
                         it.copy(
                             detailLoading = false,
                             detailError = null,
+                            playlistFindVisible = false,
+                            playlistFindQuery = "",
                             detailStack = it.detailStack + DetailPage.Collection(detail),
                         )
                     }
@@ -951,6 +1095,8 @@ class MainViewModel(
                         it.copy(
                             detailLoading = false,
                             detailError = null,
+                            playlistFindVisible = false,
+                            playlistFindQuery = "",
                             detailStack = it.detailStack + DetailPage.Collection(detail),
                         )
                     }
@@ -995,6 +1141,8 @@ class MainViewModel(
             it.copy(
                 detailStack = if (it.detailStack.isNotEmpty()) it.detailStack.dropLast(1) else emptyList(),
                 detailError = null,
+                playlistFindVisible = false,
+                playlistFindQuery = "",
             )
         }
     }
@@ -1932,12 +2080,67 @@ fun YtmScreen(
 
     state.addToPlaylistTrack?.let { track ->
         AddToPlaylistDialog(
-            track = track,
+            headerLabel = "${track.title} — ${track.artists}",
             playlists = state.playlistsState.data.orEmpty(),
             isLoading = state.playlistsState.isLoading,
             onDismiss = viewModel::dismissAddToPlaylist,
             onSelectPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, track) },
             onCreateNewPlaylist = { viewModel.openCreatePlaylistDialog(seedTrack = track) },
+        )
+    }
+
+    state.addTracksToPlaylistTarget?.let { (label, tracks) ->
+        AddToPlaylistDialog(
+            headerLabel = "$label (${tracks.size} tracks)",
+            playlists = state.playlistsState.data.orEmpty(),
+            isLoading = state.playlistsState.isLoading,
+            onDismiss = viewModel::dismissAddTracksToPlaylist,
+            onSelectPlaylist = { pl -> viewModel.saveTracksBatchToPlaylist(pl, tracks) },
+            onCreateNewPlaylist = {
+                viewModel.dismissAddTracksToPlaylist()
+                viewModel.openCreatePlaylistDialog(seedTrack = tracks.firstOrNull())
+            },
+        )
+    }
+
+    state.activePlaylistMenu?.let { detail ->
+        val tracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+        val isPinned = state.pinnedSpeedDialIds.contains(detail.id)
+        val shareUrl = if (detail.isAlbum) {
+            "https://music.youtube.com/browse/${detail.id}"
+        } else {
+            "https://music.youtube.com/playlist?list=${detail.id}"
+        }
+        PlaylistOverflowBottomSheet(
+            detail = detail,
+            isPinnedToSpeedDial = isPinned,
+            hasTracks = tracks.isNotEmpty(),
+            onDismiss = viewModel::dismissPlaylistMenu,
+            onEditPlaylist = { viewModel.openEditPlaylist(detail) },
+            onPlayNext = { viewModel.playTracksNext(tracks, detail.title) },
+            onShare = { sharePlainText(appContext, detail.title, shareUrl) },
+            onShufflePlay = { viewModel.shuffleTrackList(tracks) },
+            onOpenSortPicker = { viewModel.openPlaylistSortPicker(detail) },
+            onFindInPlaylist = viewModel::showPlaylistFindBar,
+            onStartMix = {
+                viewModel.startMix(
+                    videoId = tracks.firstOrNull()?.id.orEmpty(),
+                    mixId = detail.mixId,
+                    label = detail.title,
+                )
+            },
+            onAddToQueue = { viewModel.addTracksToQueue(tracks, detail.title) },
+            onSaveToPlaylist = { viewModel.openAddPlaylistTracksToPlaylist(detail) },
+            onDeletePlaylist = { viewModel.requestDeletePlaylist(detail) },
+            onUnpinSpeedDial = { viewModel.setPinnedToSpeedDial(detail.id, false) },
+        )
+    }
+
+    state.sortPickerPlaylist?.let { detail ->
+        PlaylistSortDialog(
+            sorts = detail.sorts,
+            onDismiss = viewModel::dismissPlaylistSortPicker,
+            onSelectSort = { sort -> viewModel.applyPlaylistSort(detail, sort) },
         )
     }
 
@@ -2289,6 +2492,11 @@ fun YtmScreen(
                         onOpenSongMenu = { track, removeCb ->
                             viewModel.openSongMenu(track, removeCb)
                         },
+                        showFindBar = state.playlistFindVisible,
+                        findQuery = state.playlistFindQuery,
+                        onFindQueryChange = viewModel::updatePlaylistFindQuery,
+                        onCloseFindBar = viewModel::closePlaylistFindBar,
+                        onOpenPlaylistMenu = { viewModel.openPlaylistMenu(topDetail.detail) },
                     )
 
                     is DetailPage.Artist -> ArtistDetailScreen(
