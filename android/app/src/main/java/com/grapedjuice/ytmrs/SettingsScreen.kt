@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,10 +43,14 @@ fun SettingsScreen(
     settings: AppSettings,
     account: AccountInfo?,
     downloadsSnapshot: DownloadsSnapshot = DownloadsSnapshot(),
+    updateState: AppUpdateState = AppUpdateState(),
     onBack: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
     onClearCaches: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
 ) {
@@ -499,7 +504,7 @@ fun SettingsScreen(
                         runCatching {
                             @Suppress("DEPRECATION")
                             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                        }.getOrNull() ?: "0.4.2-android.7"
+                        }.getOrNull() ?: "0.4.2-android.10"
                     }
                     Text(
                         text = "ytm-rs Android v$appVersion (GPL-3.0-only)",
@@ -507,6 +512,131 @@ fun SettingsScreen(
                         color = YtmPalette.TextSecondary,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = YtmPalette.Hairline)
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App updates",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = when {
+                                    updateState.isChecking -> "Checking GitHub releases..."
+                                    updateState.isDownloading -> {
+                                        val readMb = updateState.bytesRead / (1024f * 1024f)
+                                        val totalMb = updateState.totalBytes / (1024f * 1024f)
+                                        if (updateState.totalBytes > 0L) {
+                                            String.format("Downloading update... %.1f / %.1f MB", readMb, totalMb)
+                                        } else {
+                                            String.format("Downloading update... %.1f MB", readMb)
+                                        }
+                                    }
+                                    updateState.availableUpdate != null -> {
+                                        val rel = updateState.availableUpdate
+                                        val sizeLabel = if (rel.apkSizeBytes > 0L) {
+                                            String.format(" (%.1f MB)", rel.apkSizeBytes / (1024f * 1024f))
+                                        } else ""
+                                        "New version ${rel.tagName} available$sizeLabel"
+                                    }
+                                    updateState.error != null -> friendlyErrorMessage(updateState.error)
+                                    updateState.checkedOnce -> "Up to date ($appVersion)"
+                                    else -> "Check VIshwas8977/ytm-rs-android releases"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                        if (updateState.isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                        } else if (!updateState.isDownloading) {
+                            FilledTonalButton(onClick = onCheckForUpdates) {
+                                Text(if (updateState.checkedOnce) "Check again" else "Check for updates")
+                            }
+                        }
+                    }
+
+                    if (updateState.isDownloading) {
+                        Spacer(Modifier.height(8.dp))
+                        if (updateState.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (updateState.bytesRead.toFloat() / updateState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.16f),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.16f),
+                            )
+                        }
+                    }
+
+                    val avail = updateState.availableUpdate
+                    if (avail != null && !updateState.isDownloading) {
+                        if (avail.notes.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = avail.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (updateState.needsInstallPermission) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Allow installing apps from this source in Settings, then tap Install APK.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFFE082),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (updateState.downloadedApkPath != null) {
+                            Button(
+                                onClick = onInstallUpdate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = YtmPalette.CanvasBase,
+                                ),
+                            ) {
+                                Text("Install APK (${avail.tagName})", fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onDownloadUpdate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = YtmPalette.CanvasBase,
+                                ),
+                            ) {
+                                Text("Download ${avail.tagName}", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
 

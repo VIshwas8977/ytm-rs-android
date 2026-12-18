@@ -182,6 +182,7 @@ data class PlayerUiState(
     val lyricsState: LyricsUiState = LyricsUiState(),
     val settings: AppSettings = AppSettings(),
     val showSettings: Boolean = false,
+    val updateState: AppUpdateState = AppUpdateState(),
 )
 
 class MainViewModel(
@@ -1085,6 +1086,120 @@ class MainViewModel(
     fun clearAllDownloads() {
         DownloadsStore.clearAllDownloads(application)
         _state.update { it.copy(statusNote = "All downloaded files removed") }
+    }
+
+    fun checkForUpdates() {
+        if (_state.value.updateState.isChecking || _state.value.updateState.isDownloading) return
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    isChecking = true,
+                    error = null,
+                    needsInstallPermission = false,
+                )
+            )
+        }
+        viewModelScope.launch {
+            val currentVersion = AppUpdater.installedVersionName(application)
+            runCatching {
+                withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVersion) }
+            }.onSuccess { release ->
+                _state.update {
+                    it.copy(
+                        updateState = AppUpdateState(
+                            isChecking = false,
+                            checkedOnce = true,
+                            availableUpdate = release,
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isChecking = false,
+                            checkedOnce = true,
+                            error = friendlyErrorMessage(err.message ?: err.javaClass.simpleName),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAppUpdate() {
+        val release = _state.value.updateState.availableUpdate ?: return
+        if (_state.value.updateState.isDownloading) return
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    isDownloading = true,
+                    bytesRead = 0L,
+                    totalBytes = release.apkSizeBytes,
+                    downloadedApkPath = null,
+                    needsInstallPermission = false,
+                    error = null,
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    AppUpdater.downloadApk(application, release) { read, total ->
+                        _state.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    bytesRead = read,
+                                    totalBytes = total,
+                                )
+                            )
+                        }
+                    }
+                }
+            }.onSuccess { apkFile ->
+                val launched = runCatching { AppUpdater.installApk(application, apkFile) }.getOrDefault(false)
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            downloadedApkPath = apkFile.absolutePath,
+                            needsInstallPermission = !launched,
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            error = friendlyErrorMessage(err.message ?: err.javaClass.simpleName),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val path = _state.value.updateState.downloadedApkPath ?: return
+        val file = File(path)
+        if (!file.isFile) {
+            _state.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        downloadedApkPath = null,
+                        error = "Update APK not found. Please download again.",
+                    )
+                )
+            }
+            return
+        }
+        val launched = runCatching { AppUpdater.installApk(application, file) }.getOrDefault(false)
+        _state.update {
+            it.copy(
+                updateState = it.updateState.copy(needsInstallPermission = !launched)
+            )
+        }
     }
 
     fun loadMoreLiked() {
@@ -2654,10 +2769,14 @@ fun YtmScreen(
                         settings = state.settings,
                         account = state.account,
                         downloadsSnapshot = downloadsSnapshot,
+                        updateState = state.updateState,
                         onBack = viewModel::dismissSettings,
                         onUpdateSettings = viewModel::updateSettings,
                         onClearCaches = viewModel::clearAllCaches,
                         onClearAllDownloads = viewModel::clearAllDownloads,
+                        onCheckForUpdates = viewModel::checkForUpdates,
+                        onDownloadUpdate = viewModel::downloadAppUpdate,
+                        onInstallUpdate = viewModel::installDownloadedUpdate,
                         onSignInClick = viewModel::openLogin,
                         onSignOutClick = viewModel::signOut,
                     )
@@ -3476,6 +3595,7 @@ internal fun isNetworkErrorMessage(raw: String?): Boolean {
     val lower = raw.lowercase()
     return lower.contains("dns error") ||
         lower.contains("failed to lookup address") ||
+        lower.contains("unable to resolve host") ||
         lower.contains("no address associated with hostname") ||
         lower.contains("client error (connect)") ||
         lower.contains("error sending request for url") ||
