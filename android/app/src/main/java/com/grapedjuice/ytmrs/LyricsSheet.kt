@@ -32,17 +32,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -521,11 +520,6 @@ private fun AppleMusicLyricLine(
         animationSpec = tween(durationMillis = 320),
         label = "lyric_scale",
     )
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 360),
-        label = "lyric_glow",
-    )
     val targetAlpha = when {
         !isSynced -> 0.92f
         isActive -> 1.0f
@@ -556,38 +550,14 @@ private fun AppleMusicLyricLine(
     val inactiveSp = if (!isSynced) (lyricsSize.inactiveSp - 4f) else (lyricsSize.inactiveSp - 3f)
     val activeGlowShadow = remember {
         Shadow(
-            color = Color(0x99CCF6FF),
+            color = Color.White.copy(alpha = 0.58f),
             offset = Offset.Zero,
-            blurRadius = 22f,
+            blurRadius = 20f,
         )
     }
 
     val rowModifier = Modifier
         .fillMaxWidth()
-        .drawBehind {
-            if (glowAlpha > 0.01f) {
-                val center = Offset(size.width * 0.36f, size.height * 0.5f)
-                val rx = size.width * 0.56f
-                val ry = (size.height * 1.15f).coerceAtLeast(110f)
-                withTransform({
-                    translate(left = center.x, top = center.y)
-                    scale(scaleX = 1f, scaleY = ry / rx, pivot = Offset.Zero)
-                }) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to Color(0xFFB5F6FF).copy(alpha = 0.26f * glowAlpha),
-                            0.38f to Color(0xFF5AD5E6).copy(alpha = 0.13f * glowAlpha),
-                            0.72f to Color(0xFF2B8C99).copy(alpha = 0.04f * glowAlpha),
-                            1.0f to Color.Transparent,
-                            center = Offset.Zero,
-                            radius = rx,
-                        ),
-                        radius = rx,
-                        center = Offset.Zero,
-                    )
-                }
-            }
-        }
         .padding(horizontal = 24.dp, vertical = 4.dp)
         .graphicsLayer {
             scaleX = scale
@@ -622,24 +592,13 @@ private fun AppleMusicLyricLine(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val annotatedMain = buildAnnotatedString {
                     for (part in activeParts) {
-                        val alpha = partAlpha(positionMs, part.startMs, part.durMs)
-                        withStyle(
-                            SpanStyle(
-                                color = Color.White.copy(alpha = alpha),
-                                fontWeight = FontWeight.ExtraBold,
-                                shadow = if (alpha > 0.55f) {
-                                    Shadow(
-                                        color = Color(0xAAFFFFFF).copy(alpha = alpha * 0.65f),
-                                        offset = Offset.Zero,
-                                        blurRadius = 20f,
-                                    )
-                                } else {
-                                    null
-                                },
-                            )
-                        ) {
-                            append(part.text)
-                        }
+                        appendSweptPart(
+                            text = part.text,
+                            posMs = positionMs,
+                            startMs = part.startMs,
+                            durMs = part.durMs,
+                            bgScale = 1.0f,
+                        )
                     }
                 }
                 Text(
@@ -651,15 +610,13 @@ private fun AppleMusicLyricLine(
                 if (bgParts.isNotEmpty() && mainParts.isNotEmpty()) {
                     val annotatedBg = buildAnnotatedString {
                         for (part in bgParts) {
-                            val alpha = partAlpha(positionMs, part.startMs, part.durMs) * 0.85f
-                            withStyle(
-                                SpanStyle(
-                                    color = Color.White.copy(alpha = alpha),
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            ) {
-                                append(part.text)
-                            }
+                            appendSweptPart(
+                                text = part.text,
+                                posMs = positionMs,
+                                startMs = part.startMs,
+                                durMs = part.durMs,
+                                bgScale = 0.85f,
+                            )
                         }
                     }
                     Text(
@@ -718,11 +675,95 @@ private fun InstrumentalPulseDots() {
     }
 }
 
-private fun partAlpha(posMs: Int, startMs: Int, durMs: Int): Float {
-    if (posMs < startMs) return 0.36f
-    if (durMs <= 0) return 1.0f
-    val fraction = ((posMs - startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-    return 0.36f + 0.64f * fraction
+private val JOINING_SCRIPTS = Regex("[\\u0600-\\u08FF\\uFB50-\\uFEFF]")
+
+private fun AnnotatedString.Builder.appendSweptPart(
+    text: String,
+    posMs: Int,
+    startMs: Int,
+    durMs: Int,
+    bgScale: Float,
+) {
+    if (text.isEmpty()) return
+    val baseAlpha = 0.36f * bgScale
+    val maxAlpha = 1.0f * bgScale
+    val fontWeight = if (bgScale < 1f) FontWeight.SemiBold else FontWeight.ExtraBold
+
+    if (durMs <= 0 || posMs >= startMs + durMs) {
+        val lit = posMs >= startMs
+        val alpha = if (lit) maxAlpha else baseAlpha
+        withStyle(
+            SpanStyle(
+                color = Color.White.copy(alpha = alpha),
+                fontWeight = fontWeight,
+                shadow = if (lit) lyricTextGlow(1.0f, bgScale) else null,
+            )
+        ) {
+            append(text)
+        }
+        return
+    }
+    if (posMs <= startMs) {
+        withStyle(
+            SpanStyle(
+                color = Color.White.copy(alpha = baseAlpha),
+                fontWeight = fontWeight,
+            )
+        ) {
+            append(text)
+        }
+        return
+    }
+    if (JOINING_SCRIPTS.containsMatchIn(text)) {
+        val fraction = ((posMs - startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+        val alpha = baseAlpha + (maxAlpha - baseAlpha) * fraction
+        withStyle(
+            SpanStyle(
+                color = Color.White.copy(alpha = alpha),
+                fontWeight = fontWeight,
+                shadow = lyricTextGlow(fraction, bgScale),
+            )
+        ) {
+            append(text)
+        }
+        return
+    }
+
+    val len = text.length
+    val p = ((posMs - startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+    val feather = (1.35f / len.toFloat()).coerceIn(0.22f, 0.75f)
+    val head = p * (1f + feather)
+    for (i in 0 until len) {
+        val ch = text[i]
+        if (ch.isWhitespace()) {
+            append(ch)
+            continue
+        }
+        val charMid = (i + 0.5f) / len.toFloat()
+        val raw = ((head - charMid) / feather + 0.5f).coerceIn(0f, 1f)
+        val smooth = raw * raw * (3f - 2f * raw)
+        val charAlpha = baseAlpha + (maxAlpha - baseAlpha) * smooth
+        withStyle(
+            SpanStyle(
+                color = Color.White.copy(alpha = charAlpha),
+                fontWeight = fontWeight,
+                shadow = lyricTextGlow(smooth, bgScale),
+            )
+        ) {
+            append(ch)
+        }
+    }
+}
+
+private fun lyricTextGlow(litFraction: Float, bgScale: Float): Shadow? {
+    val clamped = litFraction.coerceIn(0f, 1f)
+    if (clamped <= 0.12f) return null
+    val glowAlpha = clamped * 0.58f * bgScale
+    return Shadow(
+        color = Color.White.copy(alpha = glowAlpha),
+        offset = Offset.Zero,
+        blurRadius = 18f * (0.5f + 0.5f * clamped),
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
