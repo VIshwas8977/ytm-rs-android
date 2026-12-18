@@ -57,7 +57,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -1777,10 +1779,16 @@ fun YtmScreen(
         )
     }
 
+    val songPalette = rememberAnimatedSongPalette(state.currentTrack?.thumbnailUrl)
     val rootBrush = if (state.settings.amoledBlack) {
-        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        Brush.verticalGradient(listOf(Color.Black, Color.Black))
     } else {
-        YtmPalette.AtmosphericBackground
+        Brush.verticalGradient(
+            0.0f to songPalette.topColor,
+            0.36f to songPalette.midColor,
+            0.72f to YtmPalette.CanvasBase,
+            1.0f to YtmPalette.CanvasBase,
+        )
     }
     Box(
         modifier = Modifier
@@ -1798,6 +1806,7 @@ fun YtmScreen(
                             isLoading = state.isResolvingStream || state.isBuffering,
                             positionMsFlow = viewModel.positionMsFlow,
                             durationMs = state.durationMs,
+                            gradientPalette = songPalette,
                             onExpandPlayer = viewModel::openNowPlaying,
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onPrevious = viewModel::skipPrevious,
@@ -2190,6 +2199,7 @@ fun YtmScreen(
                     isLoading = state.isResolvingStream || state.isBuffering,
                     positionMsFlow = viewModel.positionMsFlow,
                     durationMs = state.durationMs,
+                    gradientPalette = songPalette,
                     statusNote = state.statusNote,
                     canRate = state.account != null,
                     isLiked = state.currentTrackRating == TrackRatingValue.LIKE,
@@ -2222,6 +2232,7 @@ fun YtmScreen(
                 positionMs = viewModel.currentPlaybackPositionMs(),
                 readLivePositionMs = viewModel::currentPlaybackPositionMs,
                 durationMs = state.durationMs,
+                gradientPalette = songPalette,
                 isPlaying = state.isPlaying,
                 isLoadingPlayback = state.isResolvingStream || state.isBuffering,
                 focusBlurEnabled = state.settings.lyricsBlurEnabled,
@@ -2460,15 +2471,17 @@ private fun MiniPlayerBar(
     isLoading: Boolean,
     positionMsFlow: StateFlow<Long>,
     durationMs: Long,
+    gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
     onExpandPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val barBg = lerp(YtmPalette.MiniPlayer, gradientPalette.topColor, 0.34f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(YtmPalette.MiniPlayer)
+            .background(barBg)
             .clickable(onClick = onExpandPlayer),
     ) {
         MiniPlayerProgressTrack(
@@ -2482,7 +2495,7 @@ private fun MiniPlayerBar(
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             AsyncImage(
-                model = track.thumbnailUrl,
+                model = highResArtworkUrl(track.thumbnailUrl, 240),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

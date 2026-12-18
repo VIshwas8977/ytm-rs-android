@@ -26,14 +26,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Size
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.ytm_android_bindings.TrackItem
 
@@ -44,6 +48,7 @@ fun NowPlayingOverlay(
     isLoading: Boolean,
     positionMsFlow: StateFlow<Long>,
     durationMs: Long,
+    gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
     statusNote: String?,
     canRate: Boolean,
     isLiked: Boolean,
@@ -62,10 +67,17 @@ fun NowPlayingOverlay(
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
 ) {
+    val backdropBrush = remember(gradientPalette) {
+        Brush.verticalGradient(
+            0.0f to gradientPalette.accentColor,
+            0.48f to gradientPalette.midColor,
+            1.0f to YtmPalette.CanvasBase,
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(YtmPalette.NowPlayingBackground)
+            .background(backdropBrush)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -126,8 +138,23 @@ fun NowPlayingOverlay(
                     .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center,
             ) {
+                val context = LocalContext.current
+                val coverCandidates = remember(track.thumbnailUrl) {
+                    artworkCandidateUrls(track.thumbnailUrl, 1200)
+                }
+                var candidateIdx by remember(track.thumbnailUrl) { mutableIntStateOf(0) }
+                val activeCoverUrl = coverCandidates.getOrNull(candidateIdx) ?: track.thumbnailUrl
                 AsyncImage(
-                    model = track.thumbnailUrl,
+                    model = ImageRequest.Builder(context)
+                        .data(activeCoverUrl)
+                        .size(Size.ORIGINAL)
+                        .crossfade(true)
+                        .build(),
+                    onError = {
+                        if (candidateIdx + 1 < coverCandidates.size) {
+                            candidateIdx += 1
+                        }
+                    },
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

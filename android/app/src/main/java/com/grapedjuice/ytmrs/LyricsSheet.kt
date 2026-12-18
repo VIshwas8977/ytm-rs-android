@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -68,6 +69,7 @@ fun AppleMusicLyricsOverlay(
     positionMs: Long,
     readLivePositionMs: () -> Long,
     durationMs: Long,
+    gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
     isPlaying: Boolean,
     isLoadingPlayback: Boolean,
     focusBlurEnabled: Boolean = true,
@@ -105,13 +107,18 @@ fun AppleMusicLyricsOverlay(
             ?: sources.firstOrNull()
     }
 
-    val backdropBrush = remember {
+    val backdropTop = gradientPalette.accentColor
+    val backdropMid = gradientPalette.midColor
+    val backdropBottom = YtmPalette.CanvasBase
+    val backdropBrush = remember(backdropTop, backdropMid, backdropBottom) {
         Brush.verticalGradient(
-            0.0f to Color(0xFF1A3A40),
-            0.52f to Color(0xFF0B171B),
-            1.0f to Color(0xFF05080A),
+            0.0f to backdropTop,
+            0.52f to backdropMid,
+            1.0f to backdropBottom,
         )
     }
+    val topEdgeColor = remember(backdropTop, backdropMid) { lerp(backdropTop, backdropMid, 0.25f) }
+    val bottomEdgeColor = remember(backdropMid, backdropBottom) { lerp(backdropMid, backdropBottom, 0.72f) }
 
     Column(
         modifier = Modifier
@@ -132,7 +139,7 @@ fun AppleMusicLyricsOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AsyncImage(
-                model = track?.thumbnailUrl,
+                model = highResArtworkUrl(track?.thumbnailUrl, 240),
                 contentDescription = track?.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -244,7 +251,7 @@ fun AppleMusicLyricsOverlay(
                     .height(26.dp)
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color(0xFF17343A),
+                            0.0f to topEdgeColor,
                             1.0f to Color.Transparent,
                         )
                     )
@@ -257,7 +264,7 @@ fun AppleMusicLyricsOverlay(
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            1.0f to Color(0xFF060A0C),
+                            1.0f to bottomEdgeColor,
                         )
                     )
             )

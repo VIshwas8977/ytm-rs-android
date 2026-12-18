@@ -82,6 +82,7 @@ internal object TrackMediaMapper {
     const val YTMRS_TRACK_HOST = "track"
 
     private fun buildMetadata(track: TrackItem): MediaMetadata {
+        val highResThumb = highResArtworkUrl(track.thumbnailUrl, 544) ?: track.thumbnailUrl
         val metaExtras = bundleOf(
             EXTRA_TRACK_ID to track.id,
             EXTRA_ALBUM to track.album,
@@ -94,7 +95,7 @@ internal object TrackMediaMapper {
             .setTitle(track.title)
             .setArtist(track.artists)
             .setAlbumTitle(track.album)
-            .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+            .setArtworkUri(highResThumb?.let(android.net.Uri::parse))
             .setExtras(metaExtras)
             .build()
     }

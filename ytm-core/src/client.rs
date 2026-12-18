@@ -33,7 +33,7 @@ impl TrackResult {
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration_secs: t.duration,
             plays: t.plays,
-            thumbnail_url: pick_thumb(&t.thumbs, 240).map(|th| th.url.clone()),
+            thumbnail_url: pick_thumb(&t.thumbs, 544).map(|th| th.url.clone()),
             is_explicit: t.explicit,
             is_video: t.has_video(),
         }
@@ -113,7 +113,7 @@ impl CardResult {
             kind,
             title: c.title.clone(),
             subtitle: c.subtitle.clone(),
-            thumbnail_url: pick_thumb(&c.thumbs, 240).map(|th| th.url.clone()),
+            thumbnail_url: pick_thumb(&c.thumbs, 544).map(|th| th.url.clone()),
             is_round: c.round,
             song,
         }
@@ -889,7 +889,7 @@ fn collection_detail_from(c: Collection, continuation: Option<String>) -> Collec
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let thumbnail_url = pick_thumb(&c.thumbs, 360).map(|th| th.url.clone());
+    let thumbnail_url = pick_thumb(&c.thumbs, 544).map(|th| th.url.clone());
     CollectionDetail {
         id: c.id,
         is_album: c.is_album,

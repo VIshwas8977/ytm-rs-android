@@ -1,8 +1,26 @@
 package com.grapedjuice.ytmrs
 
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal object YtmPalette {
     val CanvasTopTeal = Color(0xFF102A30)
@@ -30,6 +48,191 @@ internal object YtmPalette {
         0.0f to Color(0xFF16353B),
         0.48f to Color(0xFF0B1418),
         1.0f to CanvasBase,
+    )
+}
+
+data class DynamicGradientPalette(
+    val topColor: Color = YtmPalette.CanvasTopTeal,
+    val midColor: Color = Color(0xFF081014),
+    val accentColor: Color = Color(0xFF16353B),
+)
+
+val DefaultGradientPalette = DynamicGradientPalette()
+
+private val YTIMG_REGEX = Regex("^(https?://i\\d?\\.ytimg\\.com/vi(?:_webp)?/[^/]+)/.*")
+
+internal fun highResArtworkUrl(url: String?, targetPx: Int = 1200): String? {
+    if (url.isNullOrBlank()) return url
+    if (url.contains("googleusercontent.com") || url.contains("ggpht.com")) {
+        val eqIdx = url.lastIndexOf('=')
+        if (eqIdx > 0) {
+            val opts = url.substring(eqIdx + 1)
+            val parts = opts.split('-')
+            val hasCropFlag = parts.any { it == "p" || it == "c" }
+            val hasSquareParam = parts.any { p ->
+                p.startsWith("s") && p.drop(1).all(Char::isDigit)
+            } || run {
+                val w = parts.firstOrNull { it.startsWith("w") }?.drop(1)?.toIntOrNull()
+                val h = parts.firstOrNull { it.startsWith("h") }?.drop(1)?.toIntOrNull()
+                w != null && w == h
+            }
+            val keepCrop = hasCropFlag && hasSquareParam
+            val base = url.substring(0, eqIdx)
+            return "$base=w$targetPx-h$targetPx${if (keepCrop) "-p" else ""}-l95-rj"
+        }
+        return "$url=w$targetPx-h$targetPx-l95-rj"
+    }
+    val match = YTIMG_REGEX.matchEntire(url)
+    if (match != null) {
+        val prefix = match.groupValues[1].replace("/vi_webp/", "/vi/")
+        return "$prefix/maxresdefault.jpg"
+    }
+    return url
+}
+
+internal fun artworkCandidateUrls(url: String?, targetPx: Int = 1200): List<String> {
+    if (url.isNullOrBlank()) return emptyList()
+    val out = mutableListOf<String>()
+    highResArtworkUrl(url, targetPx)?.let { out += it }
+    val match = YTIMG_REGEX.matchEntire(url)
+    if (match != null) {
+        val prefix = match.groupValues[1].replace("/vi_webp/", "/vi/")
+        out += "$prefix/sddefault.jpg"
+        out += "$prefix/hqdefault.jpg"
+    }
+    out += url
+    return out.distinct()
+}
+
+@Composable
+internal fun rememberAnimatedSongPalette(thumbnailUrl: String?): DynamicGradientPalette {
+    val context = LocalContext.current
+    var target by remember { mutableStateOf(DefaultGradientPalette) }
+
+    LaunchedEffect(thumbnailUrl) {
+        if (thumbnailUrl.isNullOrBlank()) {
+            target = DefaultGradientPalette
+            return@LaunchedEffect
+        }
+        val sampleUrl = highResArtworkUrl(thumbnailUrl, 240) ?: thumbnailUrl
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(sampleUrl)
+                    .size(96, 96)
+                    .allowHardware(false)
+                    .build()
+                val result = context.imageLoader.execute(request) as? SuccessResult
+                val bmp = result?.drawable?.toBitmap(width = 48, height = 48)
+                if (bmp != null) {
+                    extractSongGradientPalette(bmp)
+                } else {
+                    DefaultGradientPalette
+                }
+            }.getOrDefault(DefaultGradientPalette)
+        }
+        target = extracted
+    }
+
+    val top by animateColorAsState(
+        targetValue = target.topColor,
+        animationSpec = tween(durationMillis = 700),
+        label = "song_grad_top",
+    )
+    val mid by animateColorAsState(
+        targetValue = target.midColor,
+        animationSpec = tween(durationMillis = 700),
+        label = "song_grad_mid",
+    )
+    val accent by animateColorAsState(
+        targetValue = target.accentColor,
+        animationSpec = tween(durationMillis = 700),
+        label = "song_grad_accent",
+    )
+    return DynamicGradientPalette(topColor = top, midColor = mid, accentColor = accent)
+}
+
+internal fun extractSongGradientPalette(bitmap: Bitmap): DynamicGradientPalette {
+    val w = bitmap.width.coerceAtLeast(1)
+    val h = bitmap.height.coerceAtLeast(1)
+    val scaled = if (w > 48 || h > 48) {
+        Bitmap.createScaledBitmap(bitmap, 48, 48, true)
+    } else {
+        bitmap
+    }
+    val sw = scaled.width
+    val sh = scaled.height
+    val pixels = IntArray(sw * sh)
+    scaled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+    if (scaled !== bitmap) scaled.recycle()
+
+    val bucketCount = 24
+    val bucketWeight = FloatArray(bucketCount)
+    val bucketR = FloatArray(bucketCount)
+    val bucketG = FloatArray(bucketCount)
+    val bucketB = FloatArray(bucketCount)
+    var fallbackWeight = 0f
+    var fallbackR = 0f
+    var fallbackG = 0f
+    var fallbackB = 0f
+
+    val hsv = FloatArray(3)
+    for (px in pixels) {
+        val alpha = (px ushr 24) and 0xFF
+        if (alpha < 128) continue
+        val r = ((px ushr 16) and 0xFF) / 255f
+        val g = ((px ushr 8) and 0xFF) / 255f
+        val b = (px and 0xFF) / 255f
+        android.graphics.Color.RGBToHSV((r * 255f).toInt(), (g * 255f).toInt(), (b * 255f).toInt(), hsv)
+        val hue = hsv[0]
+        val sat = hsv[1]
+        val value = hsv[2]
+        if (value < 0.08f) continue
+
+        fallbackWeight += 1f
+        fallbackR += r
+        fallbackG += g
+        fallbackB += b
+
+        if (sat < 0.14f || (value > 0.96f && sat < 0.22f)) continue
+        val weight = (0.25f + sat * 2.0f) * (0.4f + value * 0.8f)
+        val bin = ((hue / 360f) * bucketCount).toInt().coerceIn(0, bucketCount - 1)
+        bucketWeight[bin] += weight
+        bucketR[bin] += r * weight
+        bucketG[bin] += g * weight
+        bucketB[bin] += b * weight
+    }
+
+    var bestBin = -1
+    var bestScore = 0f
+    for (i in 0 until bucketCount) {
+        if (bucketWeight[i] > bestScore) {
+            bestScore = bucketWeight[i]
+            bestBin = i
+        }
+    }
+
+    val rawColor = if (bestBin >= 0 && bucketWeight[bestBin] > 0f) {
+        val wSum = bucketWeight[bestBin]
+        Color(bucketR[bestBin] / wSum, bucketG[bestBin] / wSum, bucketB[bestBin] / wSum)
+    } else if (fallbackWeight > 0f) {
+        Color(fallbackR / fallbackWeight, fallbackG / fallbackWeight, fallbackB / fallbackWeight)
+    } else {
+        return DefaultGradientPalette
+    }
+
+    val outHsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(rawColor.toArgb(), outHsv)
+    val hue = outHsv[0]
+    val sat = if (bestBin >= 0) outHsv[1].coerceIn(0.32f, 0.78f) else outHsv[1].coerceAtMost(0.18f)
+
+    val topColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, if (bestBin >= 0) 0.27f else 0.18f)))
+    val accentColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, if (bestBin >= 0) 0.36f else 0.22f)))
+    val midColor = lerp(topColor, YtmPalette.CanvasBase, 0.62f)
+    return DynamicGradientPalette(
+        topColor = topColor,
+        midColor = midColor,
+        accentColor = accentColor,
     )
 }
 
