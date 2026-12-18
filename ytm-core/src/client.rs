@@ -69,6 +69,7 @@ pub struct ResolvedAudioStream {
     pub duration_ms: u64,
     pub bitrate_bps: Option<u64>,
     pub loudness_db: Option<f32>,
+    pub content_length: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -566,11 +567,96 @@ impl YtmClient {
             .await
     }
 
+    /// Downloads the resolved audio track directly to `dest_path` using parallel byte-range
+    /// requests (`stream::download`, 4 concurrent workers + edge host failover) to bypass
+    /// YouTube's single-stream throttling.
+    pub async fn download_audio_to_file(
+        &self,
+        video_id: &str,
+        preference: AudioPreference,
+        dest_path: &std::path::Path,
+    ) -> anyhow::Result<ResolvedAudioStream> {
+        let (resolved, is_feed) = self
+            .resolve_stream_with_want_meta(video_id, preference.to_want())
+            .await?;
+
+        let http = self.http();
+        if let Some(total) = resolved.content_length.filter(|&n| n > 0) {
+            let is_opus = resolved.mime_type.contains("opus") || resolved.mime_type.contains("webm");
+            let shared = if is_feed {
+                stream::Shared::feed(total, resolved.duration_ms, false)
+            } else {
+                stream::Shared::new(total, resolved.duration_ms, resolved.loudness_db, is_opus, false)
+            };
+            let media = if is_feed {
+                stream::Media::Feed(resolved.url.clone())
+            } else {
+                stream::Media::File(resolved.url.clone())
+            };
+
+            let dl_http = http.clone();
+            let dl_ua = resolved.user_agent.clone();
+            let dl_shared = shared.clone();
+            let dl_task = tokio::spawn(async move {
+                stream::download(dl_http, media, dl_ua, dl_shared, None).await;
+            });
+
+            let out_path = dest_path.to_path_buf();
+            let read_shared = shared.clone();
+            let copy_res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                let mut reader = stream::StreamReader::new(read_shared);
+                let file = std::fs::File::create(&out_path)?;
+                let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+                std::io::copy(&mut reader, &mut writer)?;
+                use std::io::Write;
+                writer.flush()?;
+                Ok(())
+            })
+            .await?;
+
+            if copy_res.is_err() {
+                shared.cancel();
+            }
+            let _ = dl_task.await;
+            if let Some(err) = shared.error() {
+                anyhow::bail!("{err}");
+            }
+            copy_res?;
+            return Ok(resolved);
+        }
+
+        // Fallback when total byte size is unavailable.
+        let mut req = http.get(&resolved.url);
+        if !resolved.user_agent.is_empty() {
+            req = req.header("User-Agent", &resolved.user_agent);
+        }
+        for (k, v) in &resolved.headers {
+            req = req.header(k, v);
+        }
+        let mut resp = req.send().await?.error_for_status()?;
+        let mut file = std::io::BufWriter::with_capacity(256 * 1024, std::fs::File::create(dest_path)?);
+        use std::io::Write;
+        while let Some(chunk) = resp.chunk().await? {
+            file.write_all(&chunk)?;
+        }
+        file.flush()?;
+        Ok(resolved)
+    }
+
     async fn resolve_stream_with_want(
         &self,
         video_id: &str,
         want: Want,
     ) -> anyhow::Result<ResolvedAudioStream> {
+        let (stream, _) = self.resolve_stream_with_want_meta(video_id, want).await?;
+        Ok(stream)
+    }
+
+    async fn resolve_stream_with_want_meta(
+        &self,
+        video_id: &str,
+        want: Want,
+    ) -> anyhow::Result<(ResolvedAudioStream, bool)> {
         let http = self.http();
         let settings = self.current_settings();
         if !settings.private_mode
@@ -579,10 +665,10 @@ impl YtmClient {
         {
             match session.audio_stream(&http, &self.jsc, video_id, want).await {
                 Ok(webmusic::Audio::YouTube(s)) => {
-                    return Ok(from_innertube_stream(s, webmusic::UA));
+                    return Ok((from_innertube_stream(s, webmusic::UA), false));
                 }
                 Ok(webmusic::Audio::Feed(feed)) => {
-                    let (url, _) = stream::probe_feed(&http, &feed.url, webmusic::UA).await?;
+                    let (url, size) = stream::probe_feed(&http, &feed.url, webmusic::UA).await?;
                     let mime_type = match quality::Codec::from_url(&url) {
                         quality::Codec::Mp3 => "audio/mpeg",
                         quality::Codec::Opus => "audio/ogg; codecs=\"opus\"",
@@ -591,17 +677,21 @@ impl YtmClient {
                     };
                     let mut headers = HashMap::new();
                     headers.insert("User-Agent".into(), webmusic::UA.to_owned());
-                    return Ok(ResolvedAudioStream {
-                        expiry_secs: parse_expiry(&url),
-                        url,
-                        mime_type: mime_type.to_owned(),
-                        user_agent: webmusic::UA.to_owned(),
-                        headers,
-                        is_hls: false,
-                        duration_ms: feed.duration_ms,
-                        bitrate_bps: None,
-                        loudness_db: None,
-                    });
+                    return Ok((
+                        ResolvedAudioStream {
+                            expiry_secs: parse_expiry(&url),
+                            url,
+                            mime_type: mime_type.to_owned(),
+                            user_agent: webmusic::UA.to_owned(),
+                            headers,
+                            is_hls: false,
+                            duration_ms: feed.duration_ms,
+                            bitrate_bps: None,
+                            loudness_db: None,
+                            content_length: (size > 0).then_some(size),
+                        },
+                        true,
+                    ));
                 }
                 Err(e) => log::warn!("webmusic stream failed for {video_id}, falling back to visionOS: {e:#}"),
             }
@@ -619,14 +709,14 @@ impl YtmClient {
                     Err(e2) => {
                         log::info!("visionOS retry failed for {video_id} ({e2:#}); trying iOS Producer");
                         match innertube::ios_producer_audio_stream(&http, video_id, &fresh_vd).await {
-                            Ok(s) => return Ok(from_innertube_stream(s, innertube::IOS_PRODUCER_UA)),
+                            Ok(s) => return Ok((from_innertube_stream(s, innertube::IOS_PRODUCER_UA), false)),
                             Err(_) => return Err(e2),
                         }
                     }
                 }
             }
         };
-        Ok(from_innertube_stream(stream, innertube::UA))
+        Ok((from_innertube_stream(stream, innertube::UA), false))
     }
 
     pub async fn get_lyrics(
@@ -1035,6 +1125,7 @@ fn from_innertube_stream(s: innertube::Stream, ua: &str) -> ResolvedAudioStream 
         duration_ms: s.duration_ms,
         bitrate_bps: s.bitrate,
         loudness_db: s.loudness_db,
+        content_length: (s.size > 0).then_some(s.size),
     }
 }
 

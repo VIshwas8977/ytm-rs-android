@@ -15,6 +15,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,9 +25,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.ytm_android_bindings.AudioPreferenceValue
@@ -36,7 +39,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DownloadedTrackEntry(
     val track: TrackItem,
@@ -115,12 +118,7 @@ object DownloadsStore {
     @Volatile
     private var currentActiveJob: Job? = null
 
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-    }
+    private const val PLAYLIST_PARALLEL_TRACKS = 4
 
     fun ensureLoaded(context: Context) {
         synchronized(indexLock) {
@@ -237,22 +235,8 @@ object DownloadsStore {
                         playlistId = null,
                         formatPref = settings.downloadFormat,
                         treeUriString = settings.downloadTreeUri,
-                    ) { read, total ->
-                        synchronized(indexLock) {
-                            publishSnapshotLocked(
-                                activeJob = ActiveDownloadProgress(
-                                    label = "Downloading song",
-                                    currentTrackId = track.id,
-                                    currentTrackTitle = track.title,
-                                    completedCount = 0,
-                                    totalCount = 1,
-                                    bytesRead = read,
-                                    totalBytes = total,
-                                ),
-                                downloadingIds = setOf(track.id),
-                            )
-                        }
-                    }
+                        cachedSafFolder = null,
+                    )
                     synchronized(indexLock) {
                         trackMap[track.id] = entry
                         saveToDiskLocked(app)
@@ -314,86 +298,131 @@ object DownloadsStore {
                     }
 
                     val dlIds = distinctTracks.map { it.id }.toSet()
-                    val savedIds = mutableListOf<String>()
-                    var failedCount = 0
+                    val savedSet = java.util.Collections.synchronizedSet(HashSet<String>())
+                    val completedCounter = AtomicInteger(0)
+                    val failedCounter = AtomicInteger(0)
+                    val cachedSafFolder = resolveSafFolderOnce(app, settings.downloadTreeUri, playlistFolder)
+                    val safWriteLock = Any()
 
-                    distinctTracks.forEachIndexed { idx, track ->
-                        if (!isActive) throw CancellationException()
-                        synchronized(indexLock) {
-                            publishSnapshotLocked(
-                                activeJob = ActiveDownloadProgress(
-                                    label = playlistTitle,
-                                    currentTrackId = track.id,
-                                    currentTrackTitle = track.title,
-                                    completedCount = idx,
-                                    totalCount = distinctTracks.size,
-                                    bytesRead = 0L,
-                                    totalBytes = 0L,
-                                ),
-                                downloadingIds = dlIds,
-                            )
-                        }
+                    synchronized(indexLock) {
+                        publishSnapshotLocked(
+                            activeJob = ActiveDownloadProgress(
+                                label = playlistTitle,
+                                currentTrackId = distinctTracks.first().id,
+                                currentTrackTitle = "Downloading 4 tracks in parallel...",
+                                completedCount = 0,
+                                totalCount = distinctTracks.size,
+                                bytesRead = 0L,
+                                totalBytes = 0L,
+                            ),
+                            downloadingIds = dlIds,
+                        )
+                    }
 
-                        val existing = synchronized(indexLock) { trackMap[track.id] }
-                        if (existing != null && isUriReadable(app, Uri.parse(existing.fileUri))) {
-                            val updatedPlaylists = (existing.playlistIds + detail.id).distinct()
-                            val updated = existing.copy(playlistIds = updatedPlaylists)
-                            synchronized(indexLock) {
-                                trackMap[track.id] = updated
-                            }
-                            savedIds += track.id
-                            return@forEachIndexed
-                        }
+                    val semaphore = Semaphore(PLAYLIST_PARALLEL_TRACKS)
+                    coroutineScope {
+                        distinctTracks.map { track ->
+                            async(Dispatchers.IO) {
+                                semaphore.withPermit {
+                                    if (!isActive) throw CancellationException()
 
-                        val res = runCatching {
-                            downloadTrackInternal(
-                                context = app,
-                                bridge = bridge,
-                                track = track,
-                                folderType = "playlist",
-                                folderName = playlistFolder,
-                                playlistId = detail.id,
-                                formatPref = settings.downloadFormat,
-                                treeUriString = settings.downloadTreeUri,
-                            ) { read, total ->
-                                synchronized(indexLock) {
-                                    publishSnapshotLocked(
-                                        activeJob = ActiveDownloadProgress(
-                                            label = playlistTitle,
-                                            currentTrackId = track.id,
-                                            currentTrackTitle = track.title,
-                                            completedCount = idx,
-                                            totalCount = distinctTracks.size,
-                                            bytesRead = read,
-                                            totalBytes = total,
-                                        ),
-                                        downloadingIds = dlIds,
-                                    )
+                                    val existing = synchronized(indexLock) { trackMap[track.id] }
+                                    if (existing != null && isUriReadable(app, Uri.parse(existing.fileUri))) {
+                                        val updatedPlaylists = (existing.playlistIds + detail.id).distinct()
+                                        val updated = existing.copy(playlistIds = updatedPlaylists)
+                                        synchronized(indexLock) {
+                                            trackMap[track.id] = updated
+                                        }
+                                        savedSet.add(track.id)
+                                        val doneNow = completedCounter.incrementAndGet()
+                                        synchronized(indexLock) {
+                                            publishSnapshotLocked(
+                                                activeJob = ActiveDownloadProgress(
+                                                    label = playlistTitle,
+                                                    currentTrackId = track.id,
+                                                    currentTrackTitle = track.title,
+                                                    completedCount = doneNow.coerceAtMost(distinctTracks.size),
+                                                    totalCount = distinctTracks.size,
+                                                    bytesRead = 0L,
+                                                    totalBytes = 0L,
+                                                ),
+                                                downloadingIds = dlIds,
+                                            )
+                                        }
+                                        return@withPermit
+                                    }
+
+                                    val res = runCatching {
+                                        downloadTrackInternal(
+                                            context = app,
+                                            bridge = bridge,
+                                            track = track,
+                                            folderType = "playlist",
+                                            folderName = playlistFolder,
+                                            playlistId = detail.id,
+                                            formatPref = settings.downloadFormat,
+                                            treeUriString = settings.downloadTreeUri,
+                                            cachedSafFolder = cachedSafFolder,
+                                            safWriteLock = safWriteLock,
+                                        )
+                                    }
+
+                                    res.onSuccess { entry ->
+                                        savedSet.add(track.id)
+                                        val doneNow = completedCounter.incrementAndGet()
+                                        val orderedSavedIds = distinctTracks.map { it.id }.filter { it in savedSet }
+                                        synchronized(indexLock) {
+                                            trackMap[track.id] = entry
+                                            playlistMap[detail.id] = DownloadedPlaylistEntry(
+                                                id = detail.id,
+                                                isAlbum = detail.isAlbum,
+                                                title = playlistTitle,
+                                                subtitle = detail.subtitle,
+                                                artists = detail.artists,
+                                                thumbnailUrl = detail.thumbnailUrl,
+                                                trackIds = orderedSavedIds,
+                                                folderName = playlistFolder,
+                                                downloadedAtMs = System.currentTimeMillis(),
+                                            )
+                                            saveToDiskLocked(app)
+                                            publishSnapshotLocked(
+                                                activeJob = ActiveDownloadProgress(
+                                                    label = playlistTitle,
+                                                    currentTrackId = track.id,
+                                                    currentTrackTitle = track.title,
+                                                    completedCount = doneNow.coerceAtMost(distinctTracks.size),
+                                                    totalCount = distinctTracks.size,
+                                                    bytesRead = 0L,
+                                                    totalBytes = 0L,
+                                                ),
+                                                downloadingIds = dlIds,
+                                            )
+                                        }
+                                    }.onFailure {
+                                        failedCounter.incrementAndGet()
+                                        val doneNow = completedCounter.incrementAndGet()
+                                        synchronized(indexLock) {
+                                            publishSnapshotLocked(
+                                                activeJob = ActiveDownloadProgress(
+                                                    label = playlistTitle,
+                                                    currentTrackId = track.id,
+                                                    currentTrackTitle = track.title,
+                                                    completedCount = doneNow.coerceAtMost(distinctTracks.size),
+                                                    totalCount = distinctTracks.size,
+                                                    bytesRead = 0L,
+                                                    totalBytes = 0L,
+                                                ),
+                                                downloadingIds = dlIds,
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-
-                        res.onSuccess { entry ->
-                            synchronized(indexLock) {
-                                trackMap[track.id] = entry
-                                savedIds += track.id
-                                playlistMap[detail.id] = DownloadedPlaylistEntry(
-                                    id = detail.id,
-                                    isAlbum = detail.isAlbum,
-                                    title = playlistTitle,
-                                    subtitle = detail.subtitle,
-                                    artists = detail.artists,
-                                    thumbnailUrl = detail.thumbnailUrl,
-                                    trackIds = savedIds.toList(),
-                                    folderName = playlistFolder,
-                                    downloadedAtMs = System.currentTimeMillis(),
-                                )
-                                saveToDiskLocked(app)
-                            }
-                        }.onFailure {
-                            failedCount += 1
-                        }
+                        }.awaitAll()
                     }
+
+                    val savedIds = distinctTracks.map { it.id }.filter { it in savedSet }
+                    val failedCount = failedCounter.get()
 
                     synchronized(indexLock) {
                         if (savedIds.isNotEmpty()) {
@@ -404,7 +433,7 @@ object DownloadsStore {
                                 subtitle = detail.subtitle,
                                 artists = detail.artists,
                                 thumbnailUrl = detail.thumbnailUrl,
-                                trackIds = savedIds.toList(),
+                                trackIds = savedIds,
                                 folderName = playlistFolder,
                                 downloadedAtMs = System.currentTimeMillis(),
                             )
@@ -520,69 +549,43 @@ object DownloadsStore {
         playlistId: String?,
         formatPref: DownloadAudioFormat,
         treeUriString: String?,
-        onProgress: (Long, Long) -> Unit,
+        cachedSafFolder: DocumentFile?,
+        safWriteLock: Any? = null,
     ): DownloadedTrackEntry {
         val audioPref = when (formatPref) {
             DownloadAudioFormat.FLAC_OR_AAC -> AudioPreferenceValue.AAC
             DownloadAudioFormat.AAC -> AudioPreferenceValue.AAC
             DownloadAudioFormat.OPUS -> AudioPreferenceValue.OPUS
         }
-        val stream = bridge.resolveDownloadStream(track.id, audioPref)
-        val isFlac = stream.mimeType.contains("flac", ignoreCase = true)
-        val isOpus = stream.mimeType.contains("opus", ignoreCase = true) ||
-            stream.mimeType.contains("webm", ignoreCase = true) ||
-            stream.mimeType.contains("ogg", ignoreCase = true)
 
-        val formatLabel: String
-        val ext: String
-        val outMime: String
-        when {
-            isFlac -> {
-                formatLabel = "FLAC"
-                ext = "flac"
-                outMime = "audio/flac"
-            }
-            isOpus && formatPref == DownloadAudioFormat.OPUS -> {
-                formatLabel = "OPUS"
-                ext = "opus"
-                outMime = "audio/ogg"
-            }
-            else -> {
-                formatLabel = "AAC"
-                ext = "m4a"
-                outMime = "audio/mp4"
-            }
-        }
-
-        val rawPart = File(context.cacheDir, "dl_${sanitizeName(track.id)}.raw")
-        val finalTemp = File(context.cacheDir, "dl_${sanitizeName(track.id)}.$ext")
+        val safeId = sanitizeName(track.id)
+        val rawPart = File(context.cacheDir, "dl_$safeId.raw")
+        val finalTemp = File(context.cacheDir, "dl_$safeId.mux")
         try {
-            val reqBuilder = Request.Builder().url(stream.url)
-            if (stream.userAgent.isNotBlank()) {
-                reqBuilder.header("User-Agent", stream.userAgent)
-            }
-            for ((k, v) in stream.headers) {
-                reqBuilder.header(k, v)
-            }
+            val stream = bridge.downloadAudioFile(track.id, audioPref, rawPart.absolutePath)
+            val isFlac = stream.mimeType.contains("flac", ignoreCase = true)
+            val isOpus = stream.mimeType.contains("opus", ignoreCase = true) ||
+                stream.mimeType.contains("webm", ignoreCase = true) ||
+                stream.mimeType.contains("ogg", ignoreCase = true)
 
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("HTTP ${resp.code} while downloading stream")
+            val formatLabel: String
+            val ext: String
+            val outMime: String
+            when {
+                isFlac -> {
+                    formatLabel = "FLAC"
+                    ext = "flac"
+                    outMime = "audio/flac"
                 }
-                val body = resp.body ?: throw IllegalStateException("Empty download response")
-                val total = body.contentLength()
-                var readTotal = 0L
-                val buf = ByteArray(16 * 1024)
-                body.byteStream().use { input ->
-                    FileOutputStream(rawPart).use { output ->
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            output.write(buf, 0, n)
-                            readTotal += n
-                            onProgress(readTotal, total)
-                        }
-                    }
+                isOpus && formatPref == DownloadAudioFormat.OPUS -> {
+                    formatLabel = "OPUS"
+                    ext = "opus"
+                    outMime = "audio/ogg"
+                }
+                else -> {
+                    formatLabel = "AAC"
+                    ext = "m4a"
+                    outMime = "audio/mp4"
                 }
             }
 
@@ -605,6 +608,8 @@ object DownloadsStore {
                 fileName = fileName,
                 mimeType = outMime,
                 treeUriString = treeUriString,
+                cachedSafFolder = cachedSafFolder,
+                safWriteLock = safWriteLock,
             )
 
             val artistKey = primaryArtistFolder(track.artists)
@@ -692,6 +697,19 @@ object DownloadsStore {
         }
     }
 
+    private fun resolveSafFolderOnce(
+        context: Context,
+        treeUriString: String?,
+        subFolder: String,
+    ): DocumentFile? {
+        if (treeUriString.isNullOrBlank()) return null
+        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return null
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        if (!rootDoc.canWrite()) return null
+        return rootDoc.findFile(subFolder)?.takeIf { it.isDirectory }
+            ?: rootDoc.createDirectory(subFolder)
+    }
+
     private fun writeToDestination(
         context: Context,
         sourceFile: File,
@@ -699,24 +717,27 @@ object DownloadsStore {
         fileName: String,
         mimeType: String,
         treeUriString: String?,
+        cachedSafFolder: DocumentFile?,
+        safWriteLock: Any?,
     ): Uri {
-        if (!treeUriString.isNullOrBlank()) {
-            val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull()
-            val rootDoc = treeUri?.let { DocumentFile.fromTreeUri(context, it) }
-            if (rootDoc != null && rootDoc.canWrite()) {
-                val subDoc = rootDoc.findFile(subFolder)?.takeIf { it.isDirectory }
-                    ?: rootDoc.createDirectory(subFolder)
-                    ?: throw IllegalStateException("Could not create folder \"$subFolder\" at destination")
+        val subDoc = cachedSafFolder ?: resolveSafFolderOnce(context, treeUriString, subFolder)
+        if (subDoc != null && subDoc.canWrite()) {
+            val targetDoc = if (safWriteLock != null) {
+                synchronized(safWriteLock) {
+                    subDoc.findFile(fileName)?.delete()
+                    subDoc.createFile(mimeType, fileName)
+                }
+            } else {
                 subDoc.findFile(fileName)?.delete()
-                val targetDoc = subDoc.createFile(mimeType, fileName)
-                    ?: throw IllegalStateException("Could not create \"$fileName\" at destination")
-                context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
-                    FileInputStream(sourceFile).use { input ->
-                        input.copyTo(out)
-                    }
-                } ?: throw IllegalStateException("Could not open output stream for \"$fileName\"")
-                return targetDoc.uri
-            }
+                subDoc.createFile(mimeType, fileName)
+            } ?: throw IllegalStateException("Could not create \"$fileName\" at destination")
+
+            context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out)
+                }
+            } ?: throw IllegalStateException("Could not open output stream for \"$fileName\"")
+            return targetDoc.uri
         }
 
         val rootDir = defaultRootDir(context)

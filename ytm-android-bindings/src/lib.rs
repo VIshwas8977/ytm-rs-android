@@ -570,6 +570,20 @@ impl YtmBridge {
         Ok(stream_info_from(s))
     }
 
+    pub fn download_audio_file(
+        &self,
+        video_id: String,
+        preference: AudioPreferenceValue,
+        dest_path: String,
+    ) -> Result<ResolvedStreamInfo, YtmError> {
+        let s = self.rt.block_on(self.client.download_audio_to_file(
+            &video_id,
+            preference.into(),
+            std::path::Path::new(&dest_path),
+        ))?;
+        Ok(stream_info_from(s))
+    }
+
     pub fn apply_settings(&self, settings: ClientSettingsInput) {
         self.client.update_settings(ytm_core::client::ClientSettings {
             private_mode: settings.private_mode,
