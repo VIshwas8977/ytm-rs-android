@@ -11,8 +11,8 @@ android {
         applicationId = "com.grapedjuice.ytmrs"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.2-android.6"
+        versionCode = 7
+        versionName = "0.4.2-android.7"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -70,4 +70,5 @@ dependencies {
     // OkHttp + Coil for album art
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }

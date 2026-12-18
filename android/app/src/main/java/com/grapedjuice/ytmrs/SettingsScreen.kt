@@ -1,26 +1,39 @@
 package com.grapedjuice.ytmrs
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.documentfile.provider.DocumentFile
 import uniffi.ytm_android_bindings.AccountInfo
 import uniffi.ytm_android_bindings.AudioPreferenceValue
 
@@ -28,12 +41,37 @@ import uniffi.ytm_android_bindings.AudioPreferenceValue
 fun SettingsScreen(
     settings: AppSettings,
     account: AccountInfo?,
+    downloadsSnapshot: DownloadsSnapshot = DownloadsSnapshot(),
     onBack: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
     onClearCaches: () -> Unit,
+    onClearAllDownloads: () -> Unit = {},
     onSignInClick: () -> Unit,
     onSignOutClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var showClearDownloadsConfirm by remember { mutableStateOf(false) }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val label = DocumentFile.fromTreeUri(context, treeUri)?.name
+                ?: treeUri.lastPathSegment
+                ?: "Selected folder"
+            onUpdateSettings(
+                settings.copy(
+                    downloadTreeUri = treeUri.toString(),
+                    downloadFolderLabel = label,
+                )
+            )
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -226,6 +264,152 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "downloads_card") {
+                SettingsSectionCard(title = "Downloads & Storage") {
+                    val destSubtitle = remember(settings.downloadTreeUri, settings.downloadFolderLabel, context) {
+                        if (settings.downloadTreeUri != null) {
+                            "${settings.downloadFolderLabel} (Custom folder)"
+                        } else {
+                            DownloadsStore.defaultFolderDisplayPath(context)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Download destination",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = destSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                        ) {
+                            Text("Choose folder")
+                        }
+                        if (settings.downloadTreeUri != null) {
+                            TextButton(
+                                onClick = {
+                                    onUpdateSettings(
+                                        settings.copy(
+                                            downloadTreeUri = null,
+                                            downloadFolderLabel = "App Music / ytm-rs",
+                                        )
+                                    )
+                                },
+                            ) {
+                                Text("Use default", color = YtmPalette.TextSecondary)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Single songs save under <Destination>/<Artist>/; playlists save under <Destination>/<Playlist>/.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Text(
+                            text = "Download audio format",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = settings.downloadFormat.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DownloadAudioFormat.entries.forEach { fmt ->
+                                GlassFilterChip(
+                                    text = fmt.shortLabel,
+                                    selected = settings.downloadFormat == fmt,
+                                    onClick = { onUpdateSettings(settings.copy(downloadFormat = fmt)) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Download on Wi-Fi only",
+                        subtitle = "Skip offline downloads when connected via mobile data.",
+                        checked = settings.downloadWifiOnly,
+                        onCheckedChange = { onUpdateSettings(settings.copy(downloadWifiOnly = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    val sizeMb = remember(downloadsSnapshot.totalSizeBytes) {
+                        String.format("%.1f MB", downloadsSnapshot.totalSizeBytes / (1024f * 1024f))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = downloadsSnapshot.tracks.isNotEmpty()) {
+                                showClearDownloadsConfirm = true
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = if (downloadsSnapshot.tracks.isNotEmpty()) YtmPalette.CoralAccent else YtmPalette.TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Remove all downloaded songs",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = "${downloadsSnapshot.tracks.size} tracks • ${downloadsSnapshot.playlists.size} playlists • $sizeMb",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "lyrics_appearance_card") {
                 SettingsSectionCard(title = "Lyrics & Appearance (Apple Music)") {
                     SettingsSwitchRow(
@@ -311,12 +495,11 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
-                    val context = LocalContext.current
                     val appVersion = remember(context) {
                         runCatching {
                             @Suppress("DEPRECATION")
                             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                        }.getOrNull() ?: "0.4.2-android.2"
+                        }.getOrNull() ?: "0.4.2-android.7"
                     }
                     Text(
                         text = "ytm-rs Android v$appVersion (GPL-3.0-only)",
@@ -331,6 +514,34 @@ fun SettingsScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showClearDownloadsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearDownloadsConfirm = false },
+            containerColor = SheetSurfaceColor,
+            titleContentColor = Color.White,
+            textContentColor = YtmPalette.TextPrimary,
+            title = { Text("Delete all downloads?") },
+            text = {
+                Text("This deletes all ${downloadsSnapshot.tracks.size} downloaded tracks from ${settings.downloadFolderLabel}.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDownloadsConfirm = false
+                        onClearAllDownloads()
+                    },
+                ) {
+                    Text("Delete all", color = YtmPalette.CoralAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDownloadsConfirm = false }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+        )
     }
 }
 

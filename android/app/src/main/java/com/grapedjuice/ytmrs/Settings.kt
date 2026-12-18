@@ -5,6 +5,12 @@ import uniffi.ytm_android_bindings.AudioPreferenceValue
 import uniffi.ytm_android_bindings.ClientSettingsInput
 import kotlin.math.pow
 
+enum class DownloadAudioFormat(val key: String, val label: String, val shortLabel: String) {
+    FLAC_OR_AAC("flac_or_aac", "FLAC if available, else AAC (.m4a)", "FLAC / AAC"),
+    AAC("aac", "AAC (.m4a)", "AAC"),
+    OPUS("opus", "Opus (.opus)", "Opus"),
+}
+
 enum class LyricsSizeOption(val label: String, val activeSp: Float, val inactiveSp: Float) {
     COMPACT("Compact", 23f, 22f),
     STANDARD("Standard", 28f, 27f),
@@ -23,6 +29,10 @@ data class AppSettings(
     val karaokeWordSyncEnabled: Boolean = true,
     val lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
     val amoledBlack: Boolean = false,
+    val downloadTreeUri: String? = null,
+    val downloadFolderLabel: String = "App Music / ytm-rs",
+    val downloadFormat: DownloadAudioFormat = DownloadAudioFormat.FLAC_OR_AAC,
+    val downloadWifiOnly: Boolean = false,
 ) {
     fun toClientSettingsInput(): ClientSettingsInput = ClientSettingsInput(
         privateMode = privateMode,
@@ -68,6 +78,9 @@ internal class AppSettingsStore(context: Context) {
         val sizeName = prefs.getString(KEY_LYRICS_SIZE, LyricsSizeOption.STANDARD.name)
         val lyricsSize = LyricsSizeOption.entries.firstOrNull { it.name == sizeName }
             ?: LyricsSizeOption.STANDARD
+        val dlFormatName = prefs.getString(KEY_DOWNLOAD_FORMAT, DownloadAudioFormat.FLAC_OR_AAC.name)
+        val downloadFormat = DownloadAudioFormat.entries.firstOrNull { it.name == dlFormatName }
+            ?: DownloadAudioFormat.FLAC_OR_AAC
         return AppSettings(
             privateMode = prefs.getBoolean(KEY_PRIVATE_MODE, false),
             externalLyrics = prefs.getBoolean(KEY_EXTERNAL_LYRICS, true),
@@ -80,6 +93,11 @@ internal class AppSettingsStore(context: Context) {
             karaokeWordSyncEnabled = prefs.getBoolean(KEY_KARAOKE_WORD, true),
             lyricsSize = lyricsSize,
             amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
+            downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, null),
+            downloadFolderLabel = prefs.getString(KEY_DOWNLOAD_FOLDER_LABEL, "App Music / ytm-rs")
+                ?: "App Music / ytm-rs",
+            downloadFormat = downloadFormat,
+            downloadWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, false),
         )
     }
 
@@ -96,6 +114,10 @@ internal class AppSettingsStore(context: Context) {
             .putBoolean(KEY_KARAOKE_WORD, settings.karaokeWordSyncEnabled)
             .putString(KEY_LYRICS_SIZE, settings.lyricsSize.name)
             .putBoolean(KEY_AMOLED_BLACK, settings.amoledBlack)
+            .putString(KEY_DOWNLOAD_TREE_URI, settings.downloadTreeUri)
+            .putString(KEY_DOWNLOAD_FOLDER_LABEL, settings.downloadFolderLabel)
+            .putString(KEY_DOWNLOAD_FORMAT, settings.downloadFormat.name)
+            .putBoolean(KEY_DOWNLOAD_WIFI_ONLY, settings.downloadWifiOnly)
             .apply()
     }
 
@@ -112,5 +134,9 @@ internal class AppSettingsStore(context: Context) {
         private const val KEY_KARAOKE_WORD = "karaoke_word"
         private const val KEY_LYRICS_SIZE = "lyrics_size"
         private const val KEY_AMOLED_BLACK = "amoled_black"
+        private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+        private const val KEY_DOWNLOAD_FOLDER_LABEL = "download_folder_label"
+        private const val KEY_DOWNLOAD_FORMAT = "download_format"
+        private const val KEY_DOWNLOAD_WIFI_ONLY = "download_wifi_only"
     }
 }

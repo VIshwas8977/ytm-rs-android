@@ -556,17 +556,18 @@ impl YtmBridge {
 
     pub fn resolve_stream(&self, video_id: String) -> Result<ResolvedStreamInfo, YtmError> {
         let s = self.rt.block_on(self.client.resolve_stream(&video_id))?;
-        Ok(ResolvedStreamInfo {
-            url: s.url,
-            mime_type: s.mime_type,
-            user_agent: s.user_agent,
-            headers: s.headers,
-            expiry_secs: s.expiry_secs,
-            is_hls: s.is_hls,
-            duration_ms: s.duration_ms,
-            bitrate_bps: s.bitrate_bps,
-            loudness_db: s.loudness_db,
-        })
+        Ok(stream_info_from(s))
+    }
+
+    pub fn resolve_download_stream(
+        &self,
+        video_id: String,
+        preference: AudioPreferenceValue,
+    ) -> Result<ResolvedStreamInfo, YtmError> {
+        let s = self
+            .rt
+            .block_on(self.client.resolve_download_stream(&video_id, preference.into()))?;
+        Ok(stream_info_from(s))
     }
 
     pub fn apply_settings(&self, settings: ClientSettingsInput) {
@@ -770,5 +771,19 @@ impl YtmBridge {
             duration_secs,
         ))?;
         Ok(lyrics.into())
+    }
+}
+
+fn stream_info_from(s: ytm_core::client::ResolvedAudioStream) -> ResolvedStreamInfo {
+    ResolvedStreamInfo {
+        url: s.url,
+        mime_type: s.mime_type,
+        user_agent: s.user_agent,
+        headers: s.headers,
+        expiry_secs: s.expiry_secs,
+        is_hls: s.is_hls,
+        duration_ms: s.duration_ms,
+        bitrate_bps: s.bitrate_bps,
+        loudness_db: s.loudness_db,
     }
 }

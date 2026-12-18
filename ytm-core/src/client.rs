@@ -551,9 +551,28 @@ impl YtmClient {
     }
 
     pub async fn resolve_stream(&self, video_id: &str) -> anyhow::Result<ResolvedAudioStream> {
+        let want = self.current_settings().audio_preference.to_want();
+        self.resolve_stream_with_want(video_id, want).await
+    }
+
+    /// Resolve a stream specifically for offline downloading using the requested format preference
+    /// (preserves FLAC when a feed returns `audio/flac`, otherwise honors `preference`).
+    pub async fn resolve_download_stream(
+        &self,
+        video_id: &str,
+        preference: AudioPreference,
+    ) -> anyhow::Result<ResolvedAudioStream> {
+        self.resolve_stream_with_want(video_id, preference.to_want())
+            .await
+    }
+
+    async fn resolve_stream_with_want(
+        &self,
+        video_id: &str,
+        want: Want,
+    ) -> anyhow::Result<ResolvedAudioStream> {
         let http = self.http();
         let settings = self.current_settings();
-        let want = settings.audio_preference.to_want();
         if !settings.private_mode
             && let Some(session) = self.api.account()
             && self.is_premium(&session).await

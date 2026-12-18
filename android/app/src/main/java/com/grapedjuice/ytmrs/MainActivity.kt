@@ -205,6 +205,8 @@ class MainViewModel(
     private val _positionMs = MutableStateFlow(0L)
     val positionMsFlow: StateFlow<Long> = _positionMs.asStateFlow()
 
+    val downloadsSnapshot: StateFlow<DownloadsSnapshot> = DownloadsStore.snapshot
+
     private val bridge: YtmBridge by lazy {
         AppBridge.get(application).also {
             it.applySettings(initialSettings.toClientSettingsInput())
@@ -263,6 +265,7 @@ class MainViewModel(
     }
 
     init {
+        DownloadsStore.ensureLoaded(application)
         PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
 
@@ -1003,7 +1006,59 @@ class MainViewModel(
                         }
                 }
             }
+
+            LibrarySubTab.DOWNLOADS -> {
+                DownloadsStore.ensureLoaded(application)
+            }
         }
+    }
+
+    fun downloadOrRemoveTrack(track: TrackItem) {
+        val existing = DownloadsStore.getDownloadedTrack(application, track.id)
+        if (existing != null) {
+            DownloadsStore.removeDownloadedTrack(application, track.id)
+            _state.update { it.copy(statusNote = "Removed \"${track.title}\" from Downloads") }
+        } else {
+            DownloadsStore.enqueueSingleTrackDownload(
+                context = application,
+                bridge = bridge,
+                track = track,
+                settings = _state.value.settings,
+                onStatus = { msg -> _state.update { it.copy(statusNote = msg, error = null) } },
+                onError = { err -> _state.update { it.copy(error = err) } },
+            )
+        }
+    }
+
+    fun downloadPlaylist(detail: CollectionDetailInfo) {
+        DownloadsStore.enqueuePlaylistDownload(
+            context = application,
+            bridge = bridge,
+            detail = detail,
+            settings = _state.value.settings,
+            onStatus = { msg -> _state.update { it.copy(statusNote = msg, error = null) } },
+            onError = { err -> _state.update { it.copy(error = err) } },
+        )
+    }
+
+    fun removeDownloadedPlaylist(playlistId: String) {
+        DownloadsStore.removeDownloadedPlaylist(application, playlistId)
+        _state.update { it.copy(statusNote = "Removed playlist downloads") }
+    }
+
+    fun removeDownloadedTrack(trackId: String) {
+        DownloadsStore.removeDownloadedTrack(application, trackId)
+        _state.update { it.copy(statusNote = "Removed track download") }
+    }
+
+    fun cancelActiveDownload() {
+        DownloadsStore.cancelActiveDownload()
+        _state.update { it.copy(statusNote = "Download cancelled") }
+    }
+
+    fun clearAllDownloads() {
+        DownloadsStore.clearAllDownloads(application)
+        _state.update { it.copy(statusNote = "All downloaded files removed") }
     }
 
     fun loadMoreLiked() {
@@ -1077,11 +1132,25 @@ class MainViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _state.update {
-                        it.copy(
-                            detailLoading = false,
-                            error = err.message ?: err.javaClass.simpleName,
-                        )
+                    val offlineDetail = DownloadsStore.buildOfflinePlaylistDetail(application, id)
+                    if (offlineDetail != null) {
+                        _state.update {
+                            it.copy(
+                                detailLoading = false,
+                                detailError = null,
+                                playlistFindVisible = false,
+                                playlistFindQuery = "",
+                                detailStack = it.detailStack + DetailPage.Collection(offlineDetail),
+                                statusNote = "Opened from Downloads (offline)",
+                            )
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(
+                                detailLoading = false,
+                                error = err.message ?: err.javaClass.simpleName,
+                            )
+                        }
                     }
                 }
         }
@@ -1089,6 +1158,11 @@ class MainViewModel(
 
     fun playDeckPlaylist(id: String) {
         if (_state.value.playingDeckPlaylistId != null) return
+        val downloadedTracks = DownloadsStore.buildOfflineCollectionTracks(application, id)
+        if (downloadedTracks.isNotEmpty()) {
+            playTrackList(downloadedTracks, 0)
+            return
+        }
         _state.update { it.copy(playingDeckPlaylistId = id, error = null) }
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { bridge.playlist(id, null) } }
@@ -2051,6 +2125,7 @@ fun YtmScreen(
     onRequestNotifications: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
+    val downloadsSnapshot by viewModel.downloadsSnapshot.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
     val appContext = androidx.compose.ui.platform.LocalContext.current
 
@@ -2132,6 +2207,9 @@ fun YtmScreen(
     state.activePlaylistMenu?.let { detail ->
         val tracks = remember(detail.tracks) { detail.tracks.map { it.track } }
         val isPinned = state.pinnedSpeedDialIds.contains(detail.id)
+        val downloadedTrackCount = remember(tracks, downloadsSnapshot.downloadedTrackIds) {
+            tracks.count { it.id in downloadsSnapshot.downloadedTrackIds }
+        }
         val shareUrl = if (detail.isAlbum) {
             "https://music.youtube.com/browse/${detail.id}"
         } else {
@@ -2141,10 +2219,14 @@ fun YtmScreen(
             detail = detail,
             isPinnedToSpeedDial = isPinned,
             hasTracks = tracks.isNotEmpty(),
+            downloadedTrackCount = downloadedTrackCount,
+            isDownloadingPlaylist = downloadsSnapshot.activeJob != null,
             onDismiss = viewModel::dismissPlaylistMenu,
             onEditPlaylist = { viewModel.openEditPlaylist(detail) },
             onPlayNext = { viewModel.playTracksNext(tracks, detail.title) },
             onShare = { sharePlainText(appContext, detail.title, shareUrl) },
+            onDownloadPlaylist = { viewModel.downloadPlaylist(detail) },
+            onRemoveDownloadedPlaylist = { viewModel.removeDownloadedPlaylist(detail.id) },
             onShufflePlay = { viewModel.shuffleTrackList(tracks) },
             onOpenSortPicker = { viewModel.openPlaylistSortPicker(detail) },
             onFindInPlaylist = viewModel::showPlaylistFindBar,
@@ -2173,11 +2255,17 @@ fun YtmScreen(
     state.activeSongMenu?.let { target ->
         val track = target.track
         val isPinned = state.pinnedSpeedDialIds.contains(track.id)
+        val isDownloaded = track.id in downloadsSnapshot.downloadedTrackIds
+        val isDownloading = track.id in downloadsSnapshot.downloadingTrackIds
+        val downloadedFormat = downloadsSnapshot.trackFormatById[track.id]
         SongOverflowBottomSheet(
             track = track,
             isLiked = state.activeSongMenuLiked,
             isSignedIn = state.account != null,
             isPinnedToSpeedDial = isPinned,
+            isDownloaded = isDownloaded,
+            isDownloading = isDownloading,
+            downloadedFormat = downloadedFormat,
             onDismiss = viewModel::dismissSongMenu,
             onToggleLike = { viewModel.toggleSongMenuLike(track) },
             onPlayNext = { viewModel.playNext(track) },
@@ -2192,6 +2280,7 @@ fun YtmScreen(
             onStartMix = { viewModel.startMix(track.id, null, track.title) },
             onAddToQueue = { viewModel.addToQueue(track) },
             onSaveToLibrary = { viewModel.saveTrackToLibrary(track) },
+            onDownload = { viewModel.downloadOrRemoveTrack(track) },
             onGoToAlbum = {
                 track.albumId?.let { id ->
                     viewModel.dismissNowPlaying()
@@ -2488,9 +2577,11 @@ fun YtmScreen(
                     SettingsScreen(
                         settings = state.settings,
                         account = state.account,
+                        downloadsSnapshot = downloadsSnapshot,
                         onBack = viewModel::dismissSettings,
                         onUpdateSettings = viewModel::updateSettings,
                         onClearCaches = viewModel::clearAllCaches,
+                        onClearAllDownloads = viewModel::clearAllDownloads,
                         onSignInClick = viewModel::openLogin,
                         onSignOutClick = viewModel::signOut,
                     )
@@ -2685,6 +2776,7 @@ fun YtmScreen(
                             likedState = state.likedState,
                             albumsState = state.albumsState,
                             artistsState = state.artistsState,
+                            downloadsSnapshot = downloadsSnapshot,
                             currentTrackId = state.currentTrack?.id,
                             isLoadingMoreLiked = state.isLoadingMoreLiked,
                             onSelectSubTab = viewModel::selectLibrarySubTab,
@@ -2700,6 +2792,9 @@ fun YtmScreen(
                             onAddToPlaylist = viewModel::openAddToPlaylist,
                             onToggleLike = viewModel::setTrackLike,
                             onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
+                            onCancelDownload = viewModel::cancelActiveDownload,
+                            onRemoveDownloadedPlaylist = viewModel::removeDownloadedPlaylist,
+                            onRemoveDownloadedTrack = viewModel::removeDownloadedTrack,
                         )
                     }
                 }

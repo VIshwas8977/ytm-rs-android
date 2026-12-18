@@ -19,9 +19,11 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
@@ -64,6 +66,9 @@ fun SongOverflowBottomSheet(
     isLiked: Boolean,
     isSignedIn: Boolean,
     isPinnedToSpeedDial: Boolean,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    downloadedFormat: String? = null,
     onDismiss: () -> Unit,
     onToggleLike: () -> Unit,
     onPlayNext: () -> Unit,
@@ -72,6 +77,7 @@ fun SongOverflowBottomSheet(
     onStartMix: () -> Unit,
     onAddToQueue: () -> Unit,
     onSaveToLibrary: () -> Unit,
+    onDownload: () -> Unit = {},
     onGoToAlbum: () -> Unit,
     onGoToArtist: () -> Unit,
     onViewCredits: () -> Unit,
@@ -196,10 +202,17 @@ fun SongOverflowBottomSheet(
                 },
             )
             OverflowMenuRow(
-                icon = Icons.Default.Download,
-                label = "Download",
-                enabled = false,
-                onClick = {},
+                icon = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                label = when {
+                    isDownloading -> "Downloading..."
+                    isDownloaded -> "Downloaded (${downloadedFormat ?: "AAC"}) · Remove"
+                    else -> "Download"
+                },
+                enabled = !isDownloading,
+                onClick = {
+                    onDismiss()
+                    onDownload()
+                },
             )
             OverflowMenuRow(
                 icon = Icons.Default.Album,
@@ -415,10 +428,14 @@ fun PlaylistOverflowBottomSheet(
     detail: CollectionDetailInfo,
     isPinnedToSpeedDial: Boolean,
     hasTracks: Boolean,
+    downloadedTrackCount: Int = 0,
+    isDownloadingPlaylist: Boolean = false,
     onDismiss: () -> Unit,
     onEditPlaylist: () -> Unit,
     onPlayNext: () -> Unit,
     onShare: () -> Unit,
+    onDownloadPlaylist: () -> Unit = {},
+    onRemoveDownloadedPlaylist: () -> Unit = {},
     onShufflePlay: () -> Unit,
     onOpenSortPicker: () -> Unit,
     onFindInPlaylist: () -> Unit,
@@ -576,6 +593,23 @@ fun PlaylistOverflowBottomSheet(
                 onClick = {
                     onDismiss()
                     onShufflePlay()
+                },
+            )
+            val totalTracks = (detail.count?.toInt() ?: detail.tracks.size).coerceAtLeast(detail.tracks.size)
+            val allDownloaded = totalTracks > 0 && downloadedTrackCount >= totalTracks
+            OverflowMenuRow(
+                icon = if (allDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                label = when {
+                    isDownloadingPlaylist -> "Downloading playlist..."
+                    allDownloaded -> "Downloaded ($downloadedTrackCount/$totalTracks) · Remove"
+                    downloadedTrackCount > 0 -> "Download playlist ($downloadedTrackCount/$totalTracks saved)"
+                    detail.isAlbum -> "Download album"
+                    else -> "Download full playlist"
+                },
+                enabled = hasTracks && !isDownloadingPlaylist,
+                onClick = {
+                    onDismiss()
+                    if (allDownloaded) onRemoveDownloadedPlaylist() else onDownloadPlaylist()
                 },
             )
             OverflowMenuRow(

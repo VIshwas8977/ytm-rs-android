@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -178,12 +179,20 @@ class PlaybackService : MediaSessionService() {
         val okHttpClient = OkHttpClient.Builder().build()
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         val appContext = applicationContext
-        val resolvingDataSourceFactory = ResolvingDataSource.Factory(okHttpDataSourceFactory) { dataSpec ->
+        DownloadsStore.ensureLoaded(appContext)
+        val upstreamDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+        val resolvingDataSourceFactory = ResolvingDataSource.Factory(upstreamDataSourceFactory) { dataSpec ->
             if (dataSpec.uri.scheme == TrackMediaMapper.YTMRS_SCHEME &&
                 dataSpec.uri.host == TrackMediaMapper.YTMRS_TRACK_HOST
             ) {
                 val videoId = dataSpec.uri.lastPathSegment
                     ?: throw java.io.IOException("Missing track id in URI")
+                val localUri = DownloadsStore.findPlayableLocalUri(appContext, videoId)
+                if (localUri != null) {
+                    return@Factory dataSpec.buildUpon()
+                        .setUri(localUri)
+                        .build()
+                }
                 val resolved = ResolvedStreamCache.getValid(videoId)
                     ?: try {
                         AppBridge.get(appContext).resolveStream(videoId).also { info ->

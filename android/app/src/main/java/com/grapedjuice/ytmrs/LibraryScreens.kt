@@ -2,6 +2,7 @@ package com.grapedjuice.ytmrs
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -9,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.CircleShape
@@ -18,12 +20,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -59,6 +65,13 @@ enum class LibrarySubTab(val label: String) {
     LIKED("Liked"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
+    DOWNLOADS("Downloads"),
+}
+
+enum class DownloadsFilterTab(val label: String) {
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists"),
+    SONGS("Songs"),
 }
 
 sealed interface DetailPage {
@@ -82,6 +95,7 @@ fun LibraryScreen(
     likedState: LibrarySectionState<CollectionDetailInfo>,
     albumsState: LibrarySectionState<List<CardItem>>,
     artistsState: LibrarySectionState<List<CardItem>>,
+    downloadsSnapshot: DownloadsSnapshot = DownloadsSnapshot(),
     currentTrackId: String?,
     isLoadingMoreLiked: Boolean,
     onSelectSubTab: (LibrarySubTab) -> Unit,
@@ -97,48 +111,15 @@ fun LibraryScreen(
     onAddToPlaylist: (TrackItem) -> Unit,
     onToggleLike: (TrackItem, Boolean) -> Unit,
     onOpenSongMenu: (TrackItem) -> Unit,
+    onCancelDownload: () -> Unit = {},
+    onRemoveDownloadedPlaylist: (String) -> Unit = {},
+    onRemoveDownloadedTrack: (String) -> Unit = {},
 ) {
-    if (!isSignedIn) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LibraryMusic,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp),
-                )
-                Text(
-                    text = "Sign in to access your library",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = "Your playlists, liked songs, saved albums, and subscribed artists require a Google sign-in.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Button(onClick = onSignInClick) {
-                    Text("Sign in")
-                }
-            }
-        }
-        return
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -152,47 +133,86 @@ fun LibraryScreen(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
-                Surface(
-                    onClick = onCreatePlaylistClick,
-                    color = YtmPalette.GlassChip,
-                    shape = RoundedCornerShape(16.dp),
+        if (!isSignedIn && selectedSubTab != LibrarySubTab.DOWNLOADS) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = YtmPalette.TextPrimary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "New playlist",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = YtmPalette.TextPrimary,
-                        )
+                    Icon(
+                        imageVector = Icons.Default.LibraryMusic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Text(
+                        text = "Sign in to access your library",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Your playlists, liked songs, saved albums, and subscribed artists require a Google sign-in. Offline Downloads are always available.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(onClick = onSignInClick) {
+                        Text("Sign in")
                     }
                 }
-            } else {
-                Spacer(Modifier.width(1.dp))
             }
-            IconButton(onClick = onRefreshCurrentTab, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "Refresh",
-                    tint = YtmPalette.TextSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
+            return@Column
+        }
+
+        if (selectedSubTab != LibrarySubTab.DOWNLOADS) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
+                    Surface(
+                        onClick = onCreatePlaylistClick,
+                        color = YtmPalette.GlassChip,
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = YtmPalette.TextPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "New playlist",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = YtmPalette.TextPrimary,
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                IconButton(onClick = onRefreshCurrentTab, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh",
+                        tint = YtmPalette.TextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -231,6 +251,17 @@ fun LibraryScreen(
                 emptyMessage = "No subscribed artists yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
+            )
+
+            LibrarySubTab.DOWNLOADS -> DownloadsLibrarySection(
+                snapshot = downloadsSnapshot,
+                currentTrackId = currentTrackId,
+                onPlayTracks = onPlayTracks,
+                onShuffleTracks = onShuffleTracks,
+                onOpenSongMenu = onOpenSongMenu,
+                onCancelDownload = onCancelDownload,
+                onRemovePlaylist = onRemoveDownloadedPlaylist,
+                onRemoveTrack = onRemoveDownloadedTrack,
             )
         }
     }
@@ -1184,5 +1215,516 @@ private fun formatCompactCount(n: ULong): String {
         v >= 1_000_000.0 -> String.format("%.1fM", v / 1_000_000.0)
         v >= 1_000.0 -> String.format("%.1fK", v / 1_000.0)
         else -> n.toString()
+    }
+}
+
+@Composable
+private fun DownloadsLibrarySection(
+    snapshot: DownloadsSnapshot,
+    currentTrackId: String?,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onShuffleTracks: (List<TrackItem>) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
+    onCancelDownload: () -> Unit,
+    onRemovePlaylist: (String) -> Unit,
+    onRemoveTrack: (String) -> Unit,
+) {
+    var filterTab by remember { mutableStateOf(DownloadsFilterTab.ARTISTS) }
+    var selectedArtistName by remember { mutableStateOf<String?>(null) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+
+    val selectedArtist = remember(snapshot.artists, selectedArtistName) {
+        selectedArtistName?.let { name -> snapshot.artists.firstOrNull { it.artistName == name } }
+    }
+    val selectedPlaylist = remember(snapshot.playlists, selectedPlaylistId) {
+        selectedPlaylistId?.let { id -> snapshot.playlists.firstOrNull { it.id == id } }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        snapshot.activeJob?.let { job ->
+            Surface(
+                color = YtmPalette.SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${job.label} (${job.completedCount + 1}/${job.totalCount})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = YtmPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = job.currentTrackTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = onCancelDownload) {
+                            Text("Cancel", color = YtmPalette.CoralAccent)
+                        }
+                    }
+                    if (job.totalBytes > 0L) {
+                        LinearProgressIndicator(
+                            progress = { (job.bytesRead.toFloat() / job.totalBytes.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.16f),
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.16f),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedArtist != null) {
+            val artistTracks = remember(selectedArtist) { selectedArtist.tracks.map { it.track } }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { selectedArtistName = null }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = YtmPalette.TextPrimary,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = selectedArtist.artistName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = YtmPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${artistTracks.size} downloaded track${if (artistTracks.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                    )
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item(key = "dl_artist_actions") {
+                    PlayShuffleRow(
+                        trackCount = artistTracks.size,
+                        onPlay = { onPlayTracks(artistTracks, 0) },
+                        onShuffle = { onShuffleTracks(artistTracks) },
+                    )
+                }
+                itemsIndexed(selectedArtist.tracks, key = { _, e -> e.track.id }) { idx, entry ->
+                    DownloadedSongRow(
+                        entry = entry,
+                        active = currentTrackId == entry.track.id,
+                        onClick = { onPlayTracks(artistTracks, idx) },
+                        onMoreClick = { onOpenSongMenu(entry.track) },
+                    )
+                }
+            }
+            return@Column
+        }
+
+        if (selectedPlaylist != null) {
+            val entries = remember(selectedPlaylist, snapshot.tracks) {
+                val byId = snapshot.tracks.associateBy { it.track.id }
+                selectedPlaylist.trackIds.mapNotNull { byId[it] }
+            }
+            val playlistTracks = remember(entries) { entries.map { it.track } }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { selectedPlaylistId = null }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = YtmPalette.TextPrimary,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = selectedPlaylist.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = YtmPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${playlistTracks.size} offline tracks · Folder: ${selectedPlaylist.folderName}/",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        onRemovePlaylist(selectedPlaylist.id)
+                        selectedPlaylistId = null
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Remove playlist download",
+                        tint = YtmPalette.TextSecondary,
+                    )
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item(key = "dl_pl_actions") {
+                    PlayShuffleRow(
+                        trackCount = playlistTracks.size,
+                        onPlay = { onPlayTracks(playlistTracks, 0) },
+                        onShuffle = { onShuffleTracks(playlistTracks) },
+                    )
+                }
+                itemsIndexed(entries, key = { _, e -> e.track.id }) { idx, entry ->
+                    DownloadedSongRow(
+                        entry = entry,
+                        active = currentTrackId == entry.track.id,
+                        onClick = { onPlayTracks(playlistTracks, idx) },
+                        onMoreClick = { onOpenSongMenu(entry.track) },
+                    )
+                }
+            }
+            return@Column
+        }
+
+        // Top Downloads sub-filter row (Artists / Playlists / Songs) + storage info
+        val sizeMb = remember(snapshot.totalSizeBytes) {
+            String.format("%.1f MB", snapshot.totalSizeBytes / (1024f * 1024f))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DownloadsFilterTab.entries.forEach { tab ->
+                    GlassFilterChip(
+                        text = tab.label,
+                        selected = filterTab == tab,
+                        onClick = { filterTab = tab },
+                    )
+                }
+            }
+            Text(
+                text = sizeMb,
+                style = MaterialTheme.typography.labelMedium,
+                color = YtmPalette.TextSecondary,
+            )
+        }
+
+        if (snapshot.tracks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = YtmPalette.TextSecondary,
+                        modifier = Modifier.size(46.dp),
+                    )
+                    Text(
+                        text = "No offline downloads yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = YtmPalette.TextPrimary,
+                    )
+                    Text(
+                        text = "Tap the three-dot menu on any song or playlist to save it in AAC or FLAC into Artist / Playlist folders.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            return@Column
+        }
+
+        when (filterTab) {
+            DownloadsFilterTab.ARTISTS -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(snapshot.artists, key = { it.artistName }) { group ->
+                        val groupMb = String.format("%.1f MB", group.totalSizeBytes / (1024f * 1024f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedArtistName = group.artistName }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (group.thumbnailUrl != null) {
+                                AsyncImage(
+                                    model = group.thumbnailUrl,
+                                    contentDescription = group.artistName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .background(YtmPalette.SurfaceElevated),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .background(YtmPalette.SurfaceElevated),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = YtmPalette.TextSecondary,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = group.artistName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = YtmPalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${group.tracks.size} track${if (group.tracks.size == 1) "" else "s"} · $groupMb",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = YtmPalette.TextSecondary,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val tracks = group.tracks.map { it.track }
+                                    onPlayTracks(tracks, 0)
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play artist downloads",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            DownloadsFilterTab.PLAYLISTS -> {
+                if (snapshot.playlists.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No full playlists downloaded yet.\nOpen a playlist's three-dot menu and tap Download full playlist.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(snapshot.playlists, key = { it.id }) { pl ->
+                            val byId = remember(snapshot.tracks) { snapshot.tracks.associateBy { it.track.id } }
+                            val tracks = remember(pl, byId) { pl.trackIds.mapNotNull { byId[it]?.track } }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedPlaylistId = pl.id }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(
+                                    model = pl.thumbnailUrl,
+                                    contentDescription = pl.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(YtmPalette.SurfaceElevated),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pl.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = YtmPalette.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${tracks.size} tracks · ${pl.folderName}/",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = YtmPalette.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { if (tracks.isNotEmpty()) onPlayTracks(tracks, 0) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Play downloaded playlist",
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            DownloadsFilterTab.SONGS -> {
+                val allTracks = remember(snapshot.tracks) { snapshot.tracks.map { it.track } }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    item(key = "dl_all_actions") {
+                        PlayShuffleRow(
+                            trackCount = allTracks.size,
+                            onPlay = { onPlayTracks(allTracks, 0) },
+                            onShuffle = { onShuffleTracks(allTracks) },
+                        )
+                    }
+                    itemsIndexed(snapshot.tracks, key = { _, e -> e.track.id }) { idx, entry ->
+                        DownloadedSongRow(
+                            entry = entry,
+                            active = currentTrackId == entry.track.id,
+                            onClick = { onPlayTracks(allTracks, idx) },
+                            onMoreClick = { onOpenSongMenu(entry.track) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadedSongRow(
+    entry: DownloadedTrackEntry,
+    active: Boolean,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val track = entry.track
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) YtmPalette.GlassChip else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = track.thumbnailUrl,
+            contentDescription = track.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(YtmPalette.SurfaceElevated),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) YtmPalette.CoralAccent else YtmPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = entry.formatLabel,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = YtmPalette.CanvasBase,
+                    modifier = Modifier
+                        .background(Color(0xFFD9E6EB), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+            Text(
+                text = "${track.artists} · ${entry.folderName}/",
+                style = MaterialTheme.typography.bodySmall,
+                color = YtmPalette.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onMoreClick) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "More options",
+                tint = YtmPalette.TextSecondary,
+            )
+        }
     }
 }
