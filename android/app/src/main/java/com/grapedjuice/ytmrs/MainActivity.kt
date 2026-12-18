@@ -152,6 +152,8 @@ data class PlayerUiState(
     val shuffleEnabled: Boolean = false,
     val showQueueSheet: Boolean = false,
     val homeState: HomeUiState = HomeUiState(),
+    val homeCdDeck: List<HomeCdPlaylist> = emptyList(),
+    val pinnedSpeedDialIds: Set<String> = emptySet(),
     val showLyricsSheet: Boolean = false,
     val lyricsState: LyricsUiState = LyricsUiState(),
     val settings: AppSettings = AppSettings(),
@@ -164,12 +166,15 @@ class MainViewModel(
 ) : ViewModel() {
 
     private val settingsStore = AppSettingsStore(application)
+    private val homeCollectionsStore = HomeCollectionsStore(application)
     private val initialSettings = settingsStore.load()
 
     private val _state = MutableStateFlow(
         PlayerUiState(
             notificationPermissionGranted = hasNotificationPermission(application),
             settings = initialSettings,
+            homeCdDeck = homeCollectionsStore.loadCdDeck(),
+            pinnedSpeedDialIds = homeCollectionsStore.loadPinnedIds(),
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -252,8 +257,10 @@ class MainViewModel(
             }
             if (savedAccount != null) {
                 _state.update { it.copy(account = savedAccount) }
+                if (_state.value.homeCdDeck.isNotEmpty()) {
+                    ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = false)
+                }
             }
-            ensureHomeLoaded(force = false)
         }
 
         viewModelScope.launch {
@@ -492,7 +499,62 @@ class MainViewModel(
     }
 
     fun refreshHome() {
-        ensureHomeLoaded(force = true, params = _state.value.homeState.selectedParams)
+        ensureLibraryPlaylistsForPicker(force = true)
+    }
+
+    fun ensureLibraryPlaylistsForPicker(force: Boolean) {
+        if (_state.value.account == null) return
+        ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = force)
+    }
+
+    fun togglePlaylistInCdDeck(card: CardItem) {
+        _state.update { cur ->
+            val exists = cur.homeCdDeck.any { it.id == card.id }
+            val nextDeck = if (exists) {
+                cur.homeCdDeck.filterNot { it.id == card.id }
+            } else {
+                cur.homeCdDeck + HomeCdPlaylist(
+                    id = card.id,
+                    title = card.title,
+                    subtitle = card.subtitle,
+                    thumbnailUrl = card.thumbnailUrl,
+                )
+            }
+            homeCollectionsStore.saveCdDeck(nextDeck)
+            cur.copy(homeCdDeck = nextDeck)
+        }
+    }
+
+    fun removeFromCdDeck(playlistId: String) {
+        _state.update { cur ->
+            val nextDeck = cur.homeCdDeck.filterNot { it.id == playlistId }
+            homeCollectionsStore.saveCdDeck(nextDeck)
+            cur.copy(homeCdDeck = nextDeck)
+        }
+    }
+
+    fun moveCdDeckItem(fromIndex: Int, toIndex: Int) {
+        _state.update { cur ->
+            val deck = cur.homeCdDeck.toMutableList()
+            if (fromIndex !in deck.indices || toIndex !in deck.indices || fromIndex == toIndex) {
+                return@update cur
+            }
+            val item = deck.removeAt(fromIndex)
+            deck.add(toIndex, item)
+            homeCollectionsStore.saveCdDeck(deck)
+            cur.copy(homeCdDeck = deck)
+        }
+    }
+
+    fun setPinnedToSpeedDial(id: String, pinned: Boolean) {
+        _state.update { cur ->
+            val next = if (pinned) cur.pinnedSpeedDialIds + id else cur.pinnedSpeedDialIds - id
+            homeCollectionsStore.savePinnedIds(next)
+            cur.copy(
+                pinnedSpeedDialIds = next,
+                statusNote = if (pinned) "Pinned to Speed dial" else "Unpinned from Speed dial",
+            )
+        }
     }
 
     fun selectHomeChip(chip: HomeChipItem) {
@@ -553,8 +615,27 @@ class MainViewModel(
                 viewModelScope.launch {
                     runCatching { withContext(Dispatchers.IO) { bridge.savedPlaylists() } }
                         .onSuccess { items ->
-                            _state.update {
-                                it.copy(playlistsState = LibrarySectionState(loaded = true, data = items))
+                            val byId = items.associateBy { it.id }
+                            _state.update { cur ->
+                                val syncedDeck = cur.homeCdDeck.map { cd ->
+                                    val fresh = byId[cd.id]
+                                    if (fresh != null) {
+                                        cd.copy(
+                                            title = fresh.title,
+                                            subtitle = fresh.subtitle.ifBlank { cd.subtitle },
+                                            thumbnailUrl = fresh.thumbnailUrl ?: cd.thumbnailUrl,
+                                        )
+                                    } else {
+                                        cd
+                                    }
+                                }
+                                if (syncedDeck != cur.homeCdDeck) {
+                                    homeCollectionsStore.saveCdDeck(syncedDeck)
+                                }
+                                cur.copy(
+                                    playlistsState = LibrarySectionState(loaded = true, data = items),
+                                    homeCdDeck = syncedDeck,
+                                )
                             }
                         }
                         .onFailure { err ->
@@ -905,9 +986,14 @@ class MainViewModel(
             runCatching { withContext(Dispatchers.IO) { bridge.deletePlaylist(detail.id) } }
                 .onSuccess {
                     _state.update {
+                        val nextDeck = it.homeCdDeck.filterNot { cd -> cd.id == detail.id }
+                        if (nextDeck != it.homeCdDeck) {
+                            homeCollectionsStore.saveCdDeck(nextDeck)
+                        }
                         it.copy(
                             detailLoading = false,
                             detailStack = it.detailStack.filterNot { p -> p is DetailPage.Collection && p.detail.id == detail.id },
+                            homeCdDeck = nextDeck,
                             statusNote = "Deleted \"${detail.title}\"",
                         )
                     }
@@ -2029,16 +2115,16 @@ fun YtmScreen(
 
                     null -> when (state.currentTab) {
                         AppTab.HOME -> HomeScreen(
-                            state = state.homeState,
-                            currentTrackId = state.currentTrack?.id,
-                            onRefresh = viewModel::refreshHome,
-                            onLoadMore = viewModel::loadMoreHome,
-                            onOpenCard = viewModel::openCard,
-                            onPlayTracks = { tracks, idx -> viewModel.playTrackList(tracks, idx) },
-                            onPlayNext = viewModel::playNext,
-                            onAddToQueue = viewModel::addToQueue,
-                            onAddToPlaylist = viewModel::openAddToPlaylist,
-                            onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
+                            cdDeck = state.homeCdDeck,
+                            libraryPlaylistsState = state.playlistsState,
+                            isSignedIn = state.account != null,
+                            gradientPalette = songPalette,
+                            onOpenPlaylist = viewModel::openPlaylist,
+                            onEnsureLibraryPlaylists = viewModel::ensureLibraryPlaylistsForPicker,
+                            onTogglePlaylistInDeck = viewModel::togglePlaylistInCdDeck,
+                            onRemoveFromDeck = viewModel::removeFromCdDeck,
+                            onMoveInDeck = viewModel::moveCdDeckItem,
+                            onSignInClick = viewModel::openLogin,
                         )
 
                         AppTab.SEARCH -> Column(

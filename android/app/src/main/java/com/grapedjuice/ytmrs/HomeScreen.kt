@@ -1,41 +1,61 @@
 package com.grapedjuice.ytmrs
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import uniffi.ytm_android_bindings.CardItem
 import uniffi.ytm_android_bindings.HomeChipItem
 import uniffi.ytm_android_bindings.HomeShelfItem
-import uniffi.ytm_android_bindings.TrackItem
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class HomeUiState(
     val isLoading: Boolean = false,
@@ -48,407 +68,797 @@ data class HomeUiState(
     val continuation: String? = null,
 )
 
-private val SpeedDialScrimBrush = Brush.verticalGradient(
-    0.45f to Color.Transparent,
-    1.0f to Color.Black.copy(alpha = 0.85f),
+private val AcrylicSheenBrush = Brush.linearGradient(
+    0.0f to Color.White.copy(alpha = 0.20f),
+    0.34f to Color.White.copy(alpha = 0.04f),
+    0.58f to Color.Transparent,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val AcrylicRimFocused = Color(0xAA7DD3FC)
+private val AcrylicRimIdle = Color(0x40FFFFFF)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
-    state: HomeUiState,
-    currentTrackId: String?,
-    onRefresh: () -> Unit,
-    onLoadMore: () -> Unit,
-    onOpenCard: (CardItem) -> Unit,
-    onPlayTracks: (List<TrackItem>, Int) -> Unit,
-    onPlayNext: (TrackItem) -> Unit,
-    onAddToQueue: (TrackItem) -> Unit,
-    onAddToPlaylist: (TrackItem) -> Unit,
-    onLikeTrack: (TrackItem) -> Unit,
+    cdDeck: List<HomeCdPlaylist>,
+    libraryPlaylistsState: LibrarySectionState<List<CardItem>>,
+    isSignedIn: Boolean,
+    gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
+    onOpenPlaylist: (String) -> Unit,
+    onEnsureLibraryPlaylists: (Boolean) -> Unit,
+    onTogglePlaylistInDeck: (CardItem) -> Unit,
+    onRemoveFromDeck: (String) -> Unit,
+    onMoveInDeck: (Int, Int) -> Unit,
+    onSignInClick: () -> Unit,
 ) {
-    PullToRefreshBox(
-        isRefreshing = state.isLoading && state.shelves.isNotEmpty(),
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        when {
-            state.isLoading && state.shelves.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White)
+    var showAddSheet by remember { mutableStateOf(false) }
+    var showReorderSheet by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (cdDeck.isEmpty()) {
+            CdDeckEmptyState(
+                onAddClick = {
+                    if (isSignedIn) onEnsureLibraryPlaylists(false)
+                    showAddSheet = true
+                },
+            )
+        } else {
+            val pagerState = rememberPagerState(
+                initialPage = 0,
+                pageCount = { cdDeck.size },
+            )
+            LaunchedEffect(cdDeck.size) {
+                if (pagerState.currentPage >= cdDeck.size && cdDeck.isNotEmpty()) {
+                    pagerState.scrollToPage(cdDeck.lastIndex)
                 }
             }
 
-            state.error != null && state.shelves.isEmpty() -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(312.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    ErrorRetryBox(message = state.error, onRetry = onRefresh)
-                }
-            }
+                    val caseSize = 248.dp.coerceAtMost(maxWidth * 0.68f)
+                    val sidePad = ((maxWidth - caseSize) / 2f).coerceAtLeast(16.dp)
+                    val density = LocalDensity.current
+                    val overlapPx = with(density) { 46.dp.toPx() }
+                    val camDist = 14f * density.density
 
-            state.shelves.isEmpty() -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "No home shelves available yet.",
-                            color = YtmPalette.TextSecondary,
-                        )
-                        OutlinedButton(onClick = onRefresh) { Text("Load Home") }
-                    }
-                }
-            }
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSize = PageSize.Fixed(caseSize),
+                        contentPadding = PaddingValues(horizontal = sidePad),
+                        beyondViewportPageCount = 2,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        val item = cdDeck[page]
+                        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                        val absOff = abs(pageOffset).coerceIn(0f, 2f)
+                        val focusStrength = (1f - absOff).coerceIn(0f, 1f)
 
-            else -> {
-                val listState = rememberLazyListState()
-                InfiniteScrollEffect(
-                    listState = listState,
-                    hasMore = state.continuation != null,
-                    isLoadingMore = state.isLoadingMore,
-                    bufferItems = 2,
-                    onLoadMore = onLoadMore,
-                )
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    itemsIndexed(
-                        items = state.shelves,
-                        key = { idx, shelf -> "${idx}_${shelf.title}" },
-                        contentType = { _, shelf ->
-                            when {
-                                shelf.isSpeedDial -> "speed_dial"
-                                shelf.isSongs -> "songs"
-                                else -> "cards"
-                            }
-                        },
-                    ) { _, shelf ->
-                        HomeShelfBlock(
-                            shelf = shelf,
-                            currentTrackId = currentTrackId,
-                            onOpenCard = onOpenCard,
-                            onPlayTracks = onPlayTracks,
-                            onPlayNext = onPlayNext,
-                            onAddToQueue = onAddToQueue,
-                            onAddToPlaylist = onAddToPlaylist,
-                            onLikeTrack = onLikeTrack,
-                        )
-                    }
-
-                    if (state.continuation != null) {
-                        item(key = "home_load_more", contentType = "load_more") {
-                            LoadMoreFooter(isLoading = state.isLoadingMore)
+                        Box(
+                            modifier = Modifier
+                                .size(caseSize)
+                                .zIndex(10f - absOff)
+                                .graphicsLayer {
+                                    cameraDistance = camDist
+                                    rotationY = (pageOffset * 48f).coerceIn(-58f, 58f)
+                                    val s = 1f - 0.17f * absOff.coerceAtMost(1.5f)
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = -pageOffset * overlapPx
+                                    alpha = (1f - 0.34f * absOff).coerceIn(0.32f, 1f)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SmokedAcrylicCdCase(
+                                item = item,
+                                focusStrength = focusStrength,
+                                onClick = {
+                                    if (abs(pageOffset) < 0.25f) {
+                                        onOpenPlaylist(item.id)
+                                    } else {
+                                        scope.launch { pagerState.animateScrollToPage(page) }
+                                    }
+                                },
+                                onLongClick = { showReorderSheet = true },
+                            )
                         }
                     }
                 }
-            }
-        }
-    }
-}
 
-@Composable
-internal fun GlassFilterChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(if (selected) Color.White else YtmPalette.GlassChip)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.White else YtmPalette.GlassChipBorder,
-                shape = shape,
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) YtmPalette.CanvasBase else YtmPalette.TextPrimary,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-        )
-    }
-}
+                // Diffused frosted floor bloom under the arc
+                FrostedDeckFloorBloom(
+                    accentColor = gradientPalette.accentColor,
+                    modifier = Modifier
+                        .width(270.dp)
+                        .height(34.dp)
+                        .offset(y = (-8).dp),
+                )
 
-@Composable
-private fun HomeShelfBlock(
-    shelf: HomeShelfItem,
-    currentTrackId: String?,
-    onOpenCard: (CardItem) -> Unit,
-    onPlayTracks: (List<TrackItem>, Int) -> Unit,
-    onPlayNext: (TrackItem) -> Unit,
-    onAddToQueue: (TrackItem) -> Unit,
-    onAddToPlaylist: (TrackItem) -> Unit,
-    onLikeTrack: (TrackItem) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            shelf.strapline?.takeIf { it.isNotBlank() }?.let { strap ->
-                Text(
-                    text = strap.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 0.8.sp,
-                    color = YtmPalette.TextSecondary,
+                // Slim horizontal position scrubber bar
+                CdDeckScrubber(
+                    pagerState = pagerState,
+                    total = cdDeck.size,
+                    onJumpToPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
                 )
             }
+
+            // Floating bottom-right circular icon dock (Concept 3)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 18.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = shelf.title,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = YtmPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (shelf.isSongs && shelf.songs.isNotEmpty()) {
-                    val pillShape = RoundedCornerShape(16.dp)
-                    Box(
-                        modifier = Modifier
-                            .clip(pillShape)
-                            .background(YtmPalette.GlassChip)
-                            .border(1.dp, YtmPalette.GlassChipBorder, pillShape)
-                            .clickable { onPlayTracks(shelf.songs, 0) },
-                    ) {
-                        Text(
-                            text = "Play all",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = YtmPalette.TextPrimary,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        when {
-            shelf.isSpeedDial && shelf.cards.isNotEmpty() -> {
-                SpeedDialPagerGrid(
-                    cards = shelf.cards,
-                    onOpenCard = onOpenCard,
-                )
-            }
-
-            shelf.isSongs -> {
-                MultiColumnSongShelf(
-                    songs = shelf.songs,
-                    rowsPerColumn = shelf.rows.toInt().coerceIn(3, 5),
-                    currentTrackId = currentTrackId,
-                    onPlayTracks = onPlayTracks,
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onLikeTrack = onLikeTrack,
-                )
-            }
-
-            else -> {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(YtmPalette.GlassChip)
+                        .border(1.dp, YtmPalette.GlassChipBorder, CircleShape)
+                        .clickable { showReorderSheet = true },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    itemsIndexed(
-                        items = shelf.cards,
-                        key = { idx, card -> "${idx}_${card.kind}_${card.id}" },
-                        contentType = { _, _ -> "card" },
-                    ) { _, card ->
-                        CompactCardTile(card = card, onClick = { onOpenCard(card) })
-                    }
+                    Icon(
+                        imageVector = Icons.Default.SwapVert,
+                        contentDescription = "Reorder CD deck",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable {
+                            if (isSignedIn) onEnsureLibraryPlaylists(false)
+                            showAddSheet = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add playlists",
+                        tint = YtmPalette.CanvasBase,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             }
         }
+    }
+
+    if (showAddSheet) {
+        AddPlaylistsToCdSheet(
+            isSignedIn = isSignedIn,
+            playlistsState = libraryPlaylistsState,
+            deckIds = remember(cdDeck) { cdDeck.map { it.id }.toSet() },
+            onDismiss = { showAddSheet = false },
+            onRefresh = { onEnsureLibraryPlaylists(true) },
+            onSignInClick = {
+                showAddSheet = false
+                onSignInClick()
+            },
+            onToggleCard = onTogglePlaylistInDeck,
+        )
+    }
+
+    if (showReorderSheet) {
+        ReorderCdDeckSheet(
+            cdDeck = cdDeck,
+            onDismiss = { showReorderSheet = false },
+            onMove = onMoveInDeck,
+            onRemove = onRemoveFromDeck,
+        )
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SpeedDialPagerGrid(
-    cards: List<CardItem>,
-    onOpenCard: (CardItem) -> Unit,
+private fun SmokedAcrylicCdCase(
+    item: HomeCdPlaylist,
+    focusStrength: Float,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
-    val pages = remember(cards) { cards.chunked(9) }
-    val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+    val shape = RoundedCornerShape(12.dp)
+    val rimColor = lerp(AcrylicRimIdle, AcrylicRimFocused, focusStrength)
+    val coverUrl = remember(item.thumbnailUrl) { highResArtworkUrl(item.thumbnailUrl, 900) }
+    val countLabel = remember(item.subtitle) { extractTrackCountBadge(item.subtitle) }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            pageSpacing = 12.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) { pageIndex ->
-            val pageCards = pages[pageIndex]
-            val rows = pageCards.chunked(3)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(Color(0xC2141A20))
+            .border(1.5.dp, rimColor, shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        // Thick smoked acrylic left spine with vertical rotated title
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(24.dp)
+                .background(Color(0xEB0B0E12))
+                .border(0.5.dp, Color.White.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = item.title.uppercase(),
+                fontSize = 8.5.sp,
+                letterSpacing = 1.4.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.76f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .requiredWidth(198.dp)
+                    .rotate(-90f),
+            )
+        }
+
+        // Front acrylic cover window + bottom frosted lip
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(YtmPalette.SurfaceElevated),
+        ) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Subtle acrylic bevel glare
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AcrylicSheenBrush)
+            )
+            // Frosted bottom lip banner sealed inside lower case edge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xC40A0E12))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                rows.forEach { rowCards ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                Text(
+                    text = item.title.uppercase(),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (countLabel.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = countLabel,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 0.4.sp,
+                        color = YtmPalette.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FrostedDeckFloorBloom(
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        drawOval(
+            brush = Brush.radialGradient(
+                0.0f to accentColor.copy(alpha = 0.42f),
+                0.55f to accentColor.copy(alpha = 0.16f),
+                1.0f to Color.Transparent,
+                center = Offset(size.width / 2f, size.height / 2f),
+                radius = size.width * 0.52f,
+            )
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CdDeckScrubber(
+    pagerState: PagerState,
+    total: Int,
+    onJumpToPage: (Int) -> Unit,
+) {
+    if (total <= 1) {
+        Spacer(Modifier.height(16.dp))
+        return
+    }
+    val rawFraction = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) /
+        (total - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val smoothFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 80),
+        label = "cd_scrubber",
+    )
+
+    Box(
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .width(196.dp)
+            .height(22.dp)
+            .pointerInput(total) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val pct = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    val target = (pct * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                    if (target != pagerState.currentPage) {
+                        onJumpToPage(target)
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+        ) {
+            val thumbFraction = (1f / total.toFloat()).coerceIn(0.18f, 0.40f)
+            val travelDp = 196.dp * (1f - thumbFraction)
+            Box(
+                modifier = Modifier
+                    .offset(x = travelDp * smoothFraction)
+                    .fillMaxWidth(thumbFraction)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CdDeckEmptyState(
+    onAddClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(124.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0x9E141A20))
+                .border(1.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Album,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(54.dp),
+            )
+        }
+        Spacer(Modifier.height(22.dp))
+        Text(
+            text = "Your CD deck is empty",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = YtmPalette.TextPrimary,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Add playlists from your YouTube Music library to display them as 3D cases on your shelf.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = YtmPalette.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(22.dp))
+        Button(
+            onClick = onAddClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = YtmPalette.CanvasBase,
+            ),
+            shape = RoundedCornerShape(24.dp),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Add playlists", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddPlaylistsToCdSheet(
+    isSignedIn: Boolean,
+    playlistsState: LibrarySectionState<List<CardItem>>,
+    deckIds: Set<String>,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onSignInClick: () -> Unit,
+    onToggleCard: (CardItem) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF121417),
+        contentColor = YtmPalette.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Add playlists to CD deck",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (isSignedIn) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh library playlists",
+                            tint = YtmPalette.TextSecondary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            when {
+                !isSignedIn -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        for (col in 0 until 3) {
-                            val card = rowCards.getOrNull(col)
-                            if (card != null) {
-                                SpeedDialTile(
-                                    card = card,
-                                    onClick = { onOpenCard(card) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "Sign in to pick playlists from your YouTube Music library.",
+                            color = YtmPalette.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = onSignInClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = YtmPalette.CanvasBase,
+                            ),
+                        ) {
+                            Text("Sign in")
+                        }
+                    }
+                }
+
+                playlistsState.isLoading && playlistsState.data == null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                }
+
+                playlistsState.error != null && playlistsState.data == null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(playlistsState.error, color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = onRefresh) { Text("Retry") }
+                    }
+                }
+
+                else -> {
+                    val playlists = playlistsState.data.orEmpty()
+                    if (playlists.isEmpty()) {
+                        Text(
+                            text = "No library playlists found.",
+                            color = YtmPalette.TextSecondary,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            itemsIndexed(playlists, key = { _, p -> p.id }) { _, card ->
+                                val added = deckIds.contains(card.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (added) YtmPalette.GlassChip else Color.Transparent)
+                                        .clickable { onToggleCard(card) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AsyncImage(
+                                        model = highResArtworkUrl(card.thumbnailUrl, 240),
+                                        contentDescription = card.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(YtmPalette.SurfaceElevated),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = card.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (card.subtitle.isNotBlank()) {
+                                            Text(
+                                                text = card.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = YtmPalette.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (added) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Added",
+                                            tint = Color.White,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Add",
+                                            tint = YtmPalette.TextSecondary,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        if (pages.size > 1) {
-            Spacer(Modifier.height(10.dp))
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReorderCdDeckSheet(
+    cdDeck: List<HomeCdPlaylist>,
+    onDismiss: () -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF121417),
+        contentColor = YtmPalette.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                repeat(pages.size) { i ->
-                    val active = pagerState.currentPage == i
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(if (active) 7.dp else 5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) Color.White else Color.White.copy(alpha = 0.35f)
+                Column {
+                    Text(
+                        text = "Manage CD deck",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Drag handle or tap arrows to reorder",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmPalette.TextSecondary,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = Color.White)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (cdDeck.isEmpty()) {
+                Text(
+                    text = "No playlists on your shelf.",
+                    color = YtmPalette.TextSecondary,
+                    modifier = Modifier.padding(vertical = 20.dp),
+                )
+            } else {
+                val density = LocalDensity.current
+                val rowStepPx = with(density) { 64.dp.toPx() }
+                var draggedId by remember { mutableStateOf<String?>(null) }
+                var dragAccumY by remember { mutableFloatStateOf(0f) }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    itemsIndexed(cdDeck, key = { _, item -> item.id }) { idx, item ->
+                        val isDragged = draggedId == item.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDragged) 2f else 0f)
+                                .graphicsLayer {
+                                    if (isDragged) {
+                                        translationY = dragAccumY
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                }
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isDragged) Color(0xFF232830) else YtmPalette.GlassChip)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DragHandle,
+                                contentDescription = "Drag to reorder",
+                                tint = YtmPalette.TextSecondary,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .padding(4.dp)
+                                    .pointerInput(item.id, cdDeck.size) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggedId = item.id
+                                                dragAccumY = 0f
+                                            },
+                                            onDragEnd = {
+                                                draggedId = null
+                                                dragAccumY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedId = null
+                                                dragAccumY = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val curIndex = cdDeck.indexOfFirst { it.id == item.id }
+                                                if (curIndex < 0) return@detectDragGestures
+                                                dragAccumY += dragAmount.y
+                                                if (dragAccumY > rowStepPx && curIndex < cdDeck.lastIndex) {
+                                                    onMove(curIndex, curIndex + 1)
+                                                    dragAccumY -= rowStepPx
+                                                } else if (dragAccumY < -rowStepPx && curIndex > 0) {
+                                                    onMove(curIndex, curIndex - 1)
+                                                    dragAccumY += rowStepPx
+                                                }
+                                            },
+                                        )
+                                    },
                             )
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpeedDialTile(
-    card: CardItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(YtmPalette.SurfaceElevated)
-            .clickable(onClick = onClick),
-    ) {
-        AsyncImage(
-            model = card.thumbnailUrl,
-            contentDescription = card.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(SpeedDialScrimBrush)
-        )
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = 7.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = card.title,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun MultiColumnSongShelf(
-    songs: List<TrackItem>,
-    rowsPerColumn: Int,
-    currentTrackId: String?,
-    onPlayTracks: (List<TrackItem>, Int) -> Unit,
-    onPlayNext: (TrackItem) -> Unit,
-    onAddToQueue: (TrackItem) -> Unit,
-    onAddToPlaylist: (TrackItem) -> Unit,
-    onLikeTrack: (TrackItem) -> Unit,
-) {
-    val columns = remember(songs, rowsPerColumn) {
-        songs.withIndex().chunked(rowsPerColumn)
-    }
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        itemsIndexed(
-            items = columns,
-            key = { colIdx, _ -> "song_col_$colIdx" },
-            contentType = { _, _ -> "song_col" },
-        ) { _, columnEntries ->
-            Column(
-                modifier = Modifier.width(308.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                columnEntries.forEach { indexedTrack ->
-                    val track = indexedTrack.value
-                    val menuActions = remember(track.id) {
-                        listOf(
-                            TrackMenuAction("Play next") { onPlayNext(track) },
-                            TrackMenuAction("Add to queue") { onAddToQueue(track) },
-                            TrackMenuAction("Like song") { onLikeTrack(track) },
-                            TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
-                        )
+                            Spacer(Modifier.width(8.dp))
+                            AsyncImage(
+                                model = highResArtworkUrl(item.thumbnailUrl, 160),
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(YtmPalette.SurfaceElevated),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = item.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = YtmPalette.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { if (idx > 0) onMove(idx, idx - 1) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = "Move up",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { if (idx < cdDeck.lastIndex) onMove(idx, idx + 1) },
+                                enabled = idx < cdDeck.lastIndex,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDownward,
+                                    contentDescription = "Move down",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemove(item.id) },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove from shelf",
+                                    tint = YtmPalette.CoralAccent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
-                    LibraryTrackRow(
-                        track = track,
-                        active = currentTrackId == track.id,
-                        onClick = { onPlayTracks(songs, indexedTrack.index) },
-                        menuActions = menuActions,
-                    )
                 }
             }
         }
     }
+}
+
+private fun extractTrackCountBadge(subtitle: String): String {
+    if (subtitle.isBlank()) return ""
+    val parts = subtitle.split("•", "·").map { it.trim() }
+    return parts.firstOrNull { p ->
+        p.contains("track", ignoreCase = true) || p.contains("song", ignoreCase = true)
+    }?.uppercase() ?: ""
 }
