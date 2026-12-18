@@ -8,15 +8,13 @@
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases"><img src="https://img.shields.io/github/downloads/VIshwas8977/ytm-rs-android/total?style=flat-square&color=ff4e45&label=APK%20Downloads" alt="Android APK downloads"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
-    <a href="https://github.com/grapedjuice/ytm-rs"><img src="https://img.shields.io/badge/upstream-grapedjuice%2Fytm--rs-24292f?style=flat-square" alt="Original Desktop App"></a>
   </p>
 
   <p>
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.7)</strong></a> ·
     <a href="#releases-android-apk">Releases</a> ·
     <a href="#features">Features</a> ·
-    <a href="#building-from-source">Build from Source</a> ·
-    <a href="#original-desktop-app-grapedjuiceytm-rs">Original Desktop App</a>
+    <a href="#building-from-source">Build from Source</a>
   </p>
 </div>
 
@@ -62,14 +60,6 @@ cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p ytm-an
 cd android && ./gradlew assembleDebug
 ```
 
-## Original Desktop App ([grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs))
-
-This project is an Android port forked from the original native Rust desktop application [**grapedjuice/ytm-rs**](https://github.com/grapedjuice/ytm-rs):
-
-- **Original Desktop Repository:** [https://github.com/grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs)
-- **Desktop Releases (Windows / macOS / Linux):** [https://github.com/grapedjuice/ytm-rs/releases/latest](https://github.com/grapedjuice/ytm-rs/releases/latest)
-- **Desktop Website:** [https://grapedjuice.github.io/ytm-rs/](https://grapedjuice.github.io/ytm-rs/)
-
 ## License
 
-Licensed under [GPL-3.0-only](LICENSE), following upstream `grapedjuice/ytm-rs`.
+Licensed under [GPL-3.0-only](LICENSE).
