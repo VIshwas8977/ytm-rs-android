@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -254,11 +255,17 @@ class MainViewModel(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val raw = "${error.errorCodeName} ${error.message.orEmpty()}"
+            val friendly = if (isNetworkErrorMessage(raw)) {
+                NO_INTERNET_MESSAGE
+            } else {
+                friendlyErrorMessage(error.message ?: error.errorCodeName)
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
-                    error = "Playback error: ${error.errorCodeName} (${error.message ?: "unknown"})"
+                    error = friendly,
                 )
             }
         }
@@ -474,13 +481,32 @@ class MainViewModel(
                 showSettings = false,
                 detailStack = emptyList(),
                 detailError = null,
+                error = null,
             )
         }
         if (tab == AppTab.LIBRARY && _state.value.account != null) {
             ensureLibraryTabLoaded(_state.value.libraryTab, force = false)
-        } else if (tab == AppTab.HOME) {
-            ensureHomeLoaded(force = false)
         }
+    }
+
+    fun openDownloadsInLibrary() {
+        _state.update {
+            it.copy(
+                currentTab = AppTab.LIBRARY,
+                libraryTab = LibrarySubTab.DOWNLOADS,
+                showSettings = false,
+                showNowPlaying = false,
+                showLyricsSheet = false,
+                detailStack = emptyList(),
+                detailError = null,
+                error = null,
+            )
+        }
+        DownloadsStore.ensureLoaded(application)
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
     }
 
     private fun ensureHomeLoaded(force: Boolean, params: String? = _state.value.homeState.selectedParams) {
@@ -2557,19 +2583,69 @@ fun YtmScreen(
                 }
 
                 state.error?.let { err ->
+                    val offlineErr = isNetworkErrorMessage(err)
+                    val displayErr = friendlyErrorMessage(err)
                     Surface(
-                        color = Color(0xFF3A1818),
-                        shape = RoundedCornerShape(10.dp),
+                        color = if (offlineErr) YtmPalette.SurfaceElevated else Color(0xFF281A1A),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .border(
+                                1.dp,
+                                if (offlineErr) YtmPalette.GlassChipBorder else Color(0x55FFB4AB),
+                                RoundedCornerShape(14.dp),
+                            ),
                     ) {
-                        Text(
-                            text = err,
-                            color = Color(0xFFFFB4AB),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (offlineErr) Icons.Default.WifiOff else Icons.Default.Close,
+                                    contentDescription = null,
+                                    tint = if (offlineErr) YtmPalette.TextPrimary else Color(0xFFFFB4AB),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (offlineErr) "No internet connection" else "Something went wrong",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = YtmPalette.TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = viewModel::clearError,
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Dismiss",
+                                        tint = YtmPalette.TextSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = displayErr,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                            if (offlineErr) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(
+                                        onClick = viewModel::openDownloadsInLibrary,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Open Downloads")
+                                    }
+                                    TextButton(onClick = viewModel::clearError) {
+                                        Text("Dismiss", color = YtmPalette.TextSecondary)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2795,6 +2871,7 @@ fun YtmScreen(
                             onCancelDownload = viewModel::cancelActiveDownload,
                             onRemoveDownloadedPlaylist = viewModel::removeDownloadedPlaylist,
                             onRemoveDownloadedTrack = viewModel::removeDownloadedTrack,
+                            onOpenDownloads = viewModel::openDownloadsInLibrary,
                         )
                     }
                 }
@@ -3389,4 +3466,37 @@ internal fun sharePlainText(context: Context, subject: String, text: String) {
         putExtra(Intent.EXTRA_TEXT, "$subject\n$text")
     }
     context.startActivity(Intent.createChooser(send, "Share"))
+}
+
+internal const val NO_INTERNET_MESSAGE =
+    "Connect to the internet, or open the Downloads tab in Library to play offline music."
+
+internal fun isNetworkErrorMessage(raw: String?): Boolean {
+    if (raw.isNullOrBlank()) return false
+    val lower = raw.lowercase()
+    return lower.contains("dns error") ||
+        lower.contains("failed to lookup address") ||
+        lower.contains("no address associated with hostname") ||
+        lower.contains("client error (connect)") ||
+        lower.contains("error sending request for url") ||
+        lower.contains("unknownhost") ||
+        lower.contains("network_connection_failed") ||
+        lower.contains("network_connection_timeout") ||
+        lower.contains("network is unreachable") ||
+        lower.contains("software caused connection abort") ||
+        lower.contains("connection refused") ||
+        lower.contains("connection reset") ||
+        lower.contains("timed out") ||
+        lower.contains("no internet connection") ||
+        lower.contains("connect to the internet")
+}
+
+internal fun friendlyErrorMessage(raw: String?): String {
+    if (isNetworkErrorMessage(raw)) {
+        return NO_INTERNET_MESSAGE
+    }
+    return raw.orEmpty()
+        .removePrefix("detail=")
+        .trim()
+        .ifBlank { "Something went wrong. Please try again." }
 }

@@ -380,7 +380,10 @@ fun SongCreditsDialog(
                 }
 
                 error != null -> {
-                    Text(error, color = Color(0xFFFFB4AB))
+                    Text(
+                        text = friendlyErrorMessage(error),
+                        color = if (isNetworkErrorMessage(error)) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
+                    )
                 }
 
                 credits.isNullOrEmpty() -> {

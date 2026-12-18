@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -114,6 +115,7 @@ fun LibraryScreen(
     onCancelDownload: () -> Unit = {},
     onRemoveDownloadedPlaylist: (String) -> Unit = {},
     onRemoveDownloadedTrack: (String) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -222,6 +224,7 @@ fun LibraryScreen(
                 emptyMessage = "No playlists in your library yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
+                onOpenDownloads = onOpenDownloads,
             )
 
             LibrarySubTab.LIKED -> LikedSongsSection(
@@ -229,6 +232,7 @@ fun LibraryScreen(
                 currentTrackId = currentTrackId,
                 isLoadingMore = isLoadingMoreLiked,
                 onRetry = onRefreshCurrentTab,
+                onOpenDownloads = onOpenDownloads,
                 onPlayTracks = onPlayTracks,
                 onShuffleTracks = onShuffleTracks,
                 onPlayNext = onPlayNext,
@@ -244,6 +248,7 @@ fun LibraryScreen(
                 emptyMessage = "No saved albums yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
+                onOpenDownloads = onOpenDownloads,
             )
 
             LibrarySubTab.ARTISTS -> LibraryCardListSection(
@@ -251,6 +256,7 @@ fun LibraryScreen(
                 emptyMessage = "No subscribed artists yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
+                onOpenDownloads = onOpenDownloads,
             )
 
             LibrarySubTab.DOWNLOADS -> DownloadsLibrarySection(
@@ -273,6 +279,7 @@ private fun LibraryCardListSection(
     emptyMessage: String,
     onRetry: () -> Unit,
     onCardClick: (CardItem) -> Unit,
+    onOpenDownloads: () -> Unit = {},
 ) {
     when {
         state.isLoading && state.data.isNullOrEmpty() -> {
@@ -282,7 +289,11 @@ private fun LibraryCardListSection(
         }
 
         state.error != null && state.data.isNullOrEmpty() -> {
-            ErrorRetryBox(message = state.error, onRetry = onRetry)
+            ErrorRetryBox(
+                message = state.error,
+                onRetry = onRetry,
+                onOpenDownloads = onOpenDownloads,
+            )
         }
 
         state.data.isNullOrEmpty() -> {
@@ -311,6 +322,7 @@ private fun LikedSongsSection(
     currentTrackId: String?,
     isLoadingMore: Boolean,
     onRetry: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
     onPlayNext: (TrackItem) -> Unit,
@@ -329,7 +341,11 @@ private fun LikedSongsSection(
         }
 
         state.error != null && detail == null -> {
-            ErrorRetryBox(message = state.error, onRetry = onRetry)
+            ErrorRetryBox(
+                message = state.error,
+                onRetry = onRetry,
+                onOpenDownloads = onOpenDownloads,
+            )
         }
 
         detail == null || detail.tracks.isEmpty() -> {
@@ -512,8 +528,8 @@ fun CollectionDetailScreen(
         }
         error?.let {
             Text(
-                text = it,
-                color = Color(0xFFFFB4AB),
+                text = friendlyErrorMessage(it),
+                color = if (isNetworkErrorMessage(it)) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
@@ -1043,7 +1059,13 @@ internal fun LoadMoreFooter(isLoading: Boolean) {
 }
 
 @Composable
-internal fun ErrorRetryBox(message: String, onRetry: () -> Unit) {
+internal fun ErrorRetryBox(
+    message: String,
+    onRetry: () -> Unit,
+    onOpenDownloads: (() -> Unit)? = null,
+) {
+    val offlineErr = isNetworkErrorMessage(message)
+    val displayText = friendlyErrorMessage(message)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1054,13 +1076,35 @@ internal fun ErrorRetryBox(message: String, onRetry: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (offlineErr) {
+                Icon(
+                    imageVector = Icons.Default.WifiOff,
+                    contentDescription = null,
+                    tint = YtmPalette.TextSecondary,
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(
+                    text = "No internet connection",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YtmPalette.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Text(
-                text = message,
-                color = Color(0xFFFFB4AB),
+                text = displayText,
+                color = if (offlineErr) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
-            OutlinedButton(onClick = onRetry) { Text("Retry") }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onRetry) { Text("Retry") }
+                if (offlineErr && onOpenDownloads != null) {
+                    FilledTonalButton(onClick = onOpenDownloads) {
+                        Text("Open Downloads")
+                    }
+                }
+            }
         }
     }
 }

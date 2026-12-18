@@ -722,7 +722,11 @@ private fun AddPlaylistsToCdSheet(
                             .padding(vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(playlistsState.error, color = Color(0xFFFFB4AB), textAlign = TextAlign.Center)
+                        Text(
+                            text = friendlyErrorMessage(playlistsState.error),
+                            color = if (isNetworkErrorMessage(playlistsState.error)) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
+                            textAlign = TextAlign.Center,
+                        )
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(onClick = onRefresh) { Text("Retry") }
                     }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.grapedjuice.ytmrs"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.4.2-android.8"
+        versionCode = 9
+        versionName = "0.4.2-android.9"
 
         ndk {
             abiFilters += "arm64-v8a"
