@@ -1,6 +1,59 @@
 <div align="center">
   <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
-  <h1>ytm-rs</h1>
+  <h1>ytm-rs Android</h1>
+  <p><strong>Native Android port of <a href="https://github.com/grapedjuice/ytm-rs">grapedjuice/ytm-rs</a> powered by the shared Rust <code>ytm-core</code> engine, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
+
+  <p>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Android%20Release" alt="Latest Android release"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases"><img src="https://img.shields.io/github/downloads/VIshwas8977/ytm-rs-android/total?style=flat-square&color=ff4e45&label=APK%20Downloads" alt="Android APK downloads"></a>
+    <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
+    <a href="https://github.com/grapedjuice/ytm-rs"><img src="https://img.shields.io/badge/upstream-grapedjuice%2Fytm--rs-24292f?style=flat-square" alt="Original Desktop App"></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.7)</strong></a> ·
+    <a href="#releases-android-apk">Releases</a> ·
+    <a href="#android-features">Android Features</a> ·
+    <a href="#original-desktop-app-grapedjuiceytm-rs">Original Desktop App</a>
+  </p>
+</div>
+
+---
+
+## Releases (Android APK)
+
+Prebuilt Android APKs (`arm64-v8a`, Android 8.0+ / API 26+) are published on the [**GitHub Releases page**](https://github.com/VIshwas8977/ytm-rs-android/releases/latest):
+
+| Version | Highlights | Direct Download |
+| --- | --- | --- |
+| [**v0.4.2-android.7**](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.7) *(Latest)* | Offline downloads (Artist & Playlist folders, `.m4a` AAC / FLAC if available), Library **Downloads** (`Artists` / `Playlists` / `Songs`), Settings download destination & format picker, Home CD Play button, 120Hz 3D carousel physics, YTM 3-dot Song & Playlist menus | [`ytm-rs-v0.4.2-android.7-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.7/ytm-rs-v0.4.2-android.7-arm64-debug.apk) |
+
+> **Install note:** Download the `.apk` from [Releases](https://github.com/VIshwas8977/ytm-rs-android/releases/latest) and install it on your Android (`arm64-v8a`) device (allow installing from your browser/files app if prompted).
+
+## Android Features
+
+- **Home 3D CD Carousel:** Smoked Acrylic 3D CD-case shelf for your chosen playlists with smooth 120Hz spring physics, bottom scrubber, add/reorder management, and a bottom-left Play button.
+- **Offline Downloads:** Download individual songs (saved to `<Destination>/<Artist>/`) or full playlists (saved to `<Destination>/<Playlist>/`) in FLAC when available or seekable AAC (`.m4a`). Downloaded playlists play offline automatically and fall back to streaming when undownloaded.
+- **Library & YouTube Music Menus:** Playlists, Liked Songs, Albums, Artists, and **Downloads** (`Artists` / `Playlists` / `Songs`), plus YouTube Music–style Song & Playlist three-dot bottom sheets (credits, mix radio, sorting, Speed dial pins, queue actions).
+- **120Hz Lyrics & Playback:** Foreground `MediaSessionService` with notification/lock-screen controls, dynamic song-reactive background gradients, high-res cover art, Apple Music–style word/character-synced lyrics, WebView Google sign-in, and zero-telemetry Settings.
+- **Architecture:** Shared headless Rust `ytm-core` workspace crate + UniFFI (`libytm_android_bindings.so`) powering the native Kotlin / Jetpack Compose / Media3 ExoPlayer Android app. See [CLAUDE.md](CLAUDE.md) for Android build commands.
+
+---
+
+## Original Desktop App ([grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs))
+
+This repository is an Android port forked from [**grapedjuice/ytm-rs**](https://github.com/grapedjuice/ytm-rs) (`GPL-3.0-only`). The original Rust desktop application (`egui` + `rodio`) remains intact in the root crate and is actively credited here:
+
+- **Upstream Repository:** [https://github.com/grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs)
+- **Desktop Downloads (Windows / macOS / Linux):** [https://github.com/grapedjuice/ytm-rs/releases/latest](https://github.com/grapedjuice/ytm-rs/releases/latest)
+- **Website:** [https://grapedjuice.github.io/ytm-rs/](https://grapedjuice.github.io/ytm-rs/)
+
+Below is the original desktop `ytm-rs` documentation:
+
+<div align="center">
+  <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
+  <h2>ytm-rs (Desktop)</h2>
   <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
   <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
 
