@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.StateFlow
 import uniffi.ytm_android_bindings.TrackItem
 
 @Composable
@@ -41,7 +42,7 @@ fun NowPlayingOverlay(
     track: TrackItem,
     isPlaying: Boolean,
     isLoading: Boolean,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     statusNote: String?,
     canRate: Boolean,
@@ -170,6 +171,7 @@ fun NowPlayingOverlay(
 
             Spacer(Modifier.height(14.dp))
 
+            val positionMs by positionMsFlow.collectAsState()
             var dragging by remember(track.id) { mutableStateOf<Float?>(null) }
             val safeDur = durationMs.coerceAtLeast(1L)
             val progress = dragging ?: (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)

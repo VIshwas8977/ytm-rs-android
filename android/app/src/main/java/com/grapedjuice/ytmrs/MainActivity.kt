@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -114,7 +113,6 @@ data class PlayerUiState(
     val currentTrack: TrackItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val error: String? = null,
     val statusNote: String? = null,
@@ -167,6 +165,9 @@ class MainViewModel(
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMsFlow: StateFlow<Long> = _positionMs.asStateFlow()
 
     private val bridge: YtmBridge by lazy {
         AppBridge.get(application).also {
@@ -252,11 +253,10 @@ class MainViewModel(
                 delay(350)
                 val mc = controller
                 if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
-                    _state.update {
-                        it.copy(
-                            positionMs = mc.currentPosition.coerceAtLeast(0L),
-                            durationMs = mc.duration.coerceAtLeast(it.durationMs),
-                        )
+                    _positionMs.value = mc.currentPosition.coerceAtLeast(0L)
+                    val dur = mc.duration
+                    if (dur > _state.value.durationMs) {
+                        _state.update { it.copy(durationMs = dur) }
                     }
                 }
             }
@@ -295,12 +295,12 @@ class MainViewModel(
 
     private fun syncFromController(mc: MediaController) {
         val restored = TrackMediaMapper.toTrackItem(mc.currentMediaItem)
+        _positionMs.value = mc.currentPosition.coerceAtLeast(0L)
         _state.update {
             it.copy(
                 currentTrack = restored ?: it.currentTrack,
                 isPlaying = mc.isPlaying,
                 isBuffering = mc.playbackState == Player.STATE_BUFFERING,
-                positionMs = mc.currentPosition.coerceAtLeast(0L),
                 durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                 repeatMode = mc.repeatMode,
                 shuffleEnabled = mc.shuffleModeEnabled,
@@ -1160,7 +1160,7 @@ class MainViewModel(
     }
 
     fun currentPlaybackPositionMs(): Long {
-        return controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+        return controller?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
     }
 
     fun stopPlaybackAndClear() {
@@ -1495,7 +1495,7 @@ class MainViewModel(
 
     fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs)
-        _state.update { it.copy(positionMs = positionMs) }
+        _positionMs.value = positionMs
     }
 
     override fun onCleared() {
@@ -1776,7 +1776,7 @@ fun YtmScreen(
                             track = track,
                             isPlaying = state.isPlaying,
                             isLoading = state.isResolvingStream || state.isBuffering,
-                            positionMs = state.positionMs,
+                            positionMsFlow = viewModel.positionMsFlow,
                             durationMs = state.durationMs,
                             onExpandPlayer = viewModel::openNowPlaying,
                             onTogglePlayPause = viewModel::togglePlayPause,
@@ -1870,36 +1870,14 @@ fun YtmScreen(
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (state.currentTab == AppTab.HOME && state.detailStack.isEmpty()) {
-                            IconButton(
-                                onClick = viewModel::refreshHome,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh home",
-                                    tint = YtmPalette.TextSecondary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        if (state.currentTab != AppTab.SEARCH || state.detailStack.isNotEmpty() || state.showSettings) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.dismissSettings()
-                                    viewModel.selectTab(AppTab.SEARCH)
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search",
-                                    tint = YtmPalette.TextPrimary,
-                                )
-                            }
-                        }
+                        AccountPill(
+                            account = state.account,
+                            isSigningIn = state.isSigningIn,
+                            onSignInClick = viewModel::openLogin,
+                            onAccountClick = viewModel::openAccountDialog,
+                        )
                         IconButton(
                             onClick = viewModel::openSettings,
                             modifier = Modifier.size(36.dp),
@@ -1911,12 +1889,6 @@ fun YtmScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                        AccountPill(
-                            account = state.account,
-                            isSigningIn = state.isSigningIn,
-                            onSignInClick = viewModel::openLogin,
-                            onAccountClick = viewModel::openAccountDialog,
-                        )
                     }
                 }
 
@@ -2181,7 +2153,7 @@ fun YtmScreen(
                     track = track,
                     isPlaying = state.isPlaying,
                     isLoading = state.isResolvingStream || state.isBuffering,
-                    positionMs = state.positionMs,
+                    positionMsFlow = viewModel.positionMsFlow,
                     durationMs = state.durationMs,
                     statusNote = state.statusNote,
                     canRate = state.account != null,
@@ -2212,7 +2184,7 @@ fun YtmScreen(
             AppleMusicLyricsOverlay(
                 track = state.currentTrack,
                 lyricsState = state.lyricsState,
-                positionMs = state.positionMs,
+                positionMs = viewModel.currentPlaybackPositionMs(),
                 readLivePositionMs = viewModel::currentPlaybackPositionMs,
                 durationMs = state.durationMs,
                 isPlaying = state.isPlaying,
@@ -2422,40 +2394,52 @@ private fun clearWebViewCookies() {
 }
 
 @Composable
+private fun MiniPlayerProgressTrack(
+    positionMsFlow: StateFlow<Long>,
+    durationMs: Long,
+) {
+    val positionMs by positionMsFlow.collectAsState()
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(Color.White.copy(alpha = 0.14f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .fillMaxHeight()
+                .background(YtmPalette.RedAccent)
+        )
+    }
+}
+
+@Composable
 private fun MiniPlayerBar(
     track: TrackItem,
     isPlaying: Boolean,
     isLoading: Boolean,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     onExpandPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(YtmPalette.MiniPlayer)
             .clickable(onClick = onExpandPlayer),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Color.White.copy(alpha = 0.14f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress)
-                    .fillMaxHeight()
-                    .background(YtmPalette.RedAccent)
-            )
-        }
+        MiniPlayerProgressTrack(
+            positionMsFlow = positionMsFlow,
+            durationMs = durationMs,
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

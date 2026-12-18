@@ -1,8 +1,5 @@
 package com.grapedjuice.ytmrs
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -39,8 +36,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -85,44 +80,6 @@ fun AppleMusicLyricsOverlay(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val view = LocalView.current
-
-    // Request 120 Hz when supported by the panel (falls back to 60 Hz automatically).
-    DisposableEffect(view, context) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        var prevModeId: Int? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window != null) {
-            val display = context.display
-            val curMode = display?.mode
-            val best120Or60 = if (curMode != null) {
-                display.supportedModes
-                    .filter {
-                        it.physicalWidth == curMode.physicalWidth &&
-                            it.physicalHeight == curMode.physicalHeight &&
-                            it.refreshRate <= 120.5f
-                    }
-                    .maxByOrNull { it.refreshRate }
-            } else {
-                null
-            }
-            if (best120Or60 != null && best120Or60.refreshRate >= 90f) {
-                val attrs = window.attributes
-                prevModeId = attrs.preferredDisplayModeId
-                attrs.preferredDisplayModeId = best120Or60.modeId
-                window.attributes = attrs
-            }
-        }
-        onDispose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window != null && prevModeId != null) {
-                val attrs = window.attributes
-                attrs.preferredDisplayModeId = prevModeId
-                window.attributes = attrs
-            }
-        }
-    }
-
     var livePositionMs by remember(track?.id) { mutableLongStateOf(positionMs) }
     LaunchedEffect(positionMs) {
         if (abs(livePositionMs - positionMs) > 250L || !isPlaying) {
@@ -134,20 +91,9 @@ fun AppleMusicLyricsOverlay(
             livePositionMs = readLivePositionMs()
             return@LaunchedEffect
         }
-        val supports120Hz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            (context.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f) >= 90f
-        } else {
-            @Suppress("DEPRECATION")
-            (view.display?.refreshRate ?: 60f) >= 90f
-        }
-        val minFrameIntervalNs = if (supports120Hz) 0L else 16_000_000L
-        var lastDispatchNs = 0L
         while (isActive) {
-            withFrameNanos { frameNanos ->
-                if (minFrameIntervalNs == 0L || frameNanos - lastDispatchNs >= minFrameIntervalNs) {
-                    lastDispatchNs = frameNanos
-                    livePositionMs = readLivePositionMs()
-                }
+            withFrameNanos {
+                livePositionMs = readLivePositionMs()
             }
         }
     }
@@ -764,10 +710,4 @@ private fun lyricTextGlow(litFraction: Float, bgScale: Float): Shadow? {
         offset = Offset.Zero,
         blurRadius = 18f * (0.5f + 0.5f * clamped),
     )
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

@@ -10,12 +10,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +47,12 @@ data class HomeUiState(
     val continuation: String? = null,
 )
 
+private val SpeedDialScrimBrush = Brush.verticalGradient(
+    0.45f to Color.Transparent,
+    1.0f to Color.Black.copy(alpha = 0.85f),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: HomeUiState,
@@ -58,7 +66,11 @@ fun HomeScreen(
     onAddToPlaylist: (TrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    PullToRefreshBox(
+        isRefreshing = state.isLoading && state.shelves.isNotEmpty(),
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         when {
             state.isLoading && state.shelves.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -67,11 +79,24 @@ fun HomeScreen(
             }
 
             state.error != null && state.shelves.isEmpty() -> {
-                ErrorRetryBox(message = state.error, onRetry = onRefresh)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ErrorRetryBox(message = state.error, onRetry = onRefresh)
+                }
             }
 
             state.shelves.isEmpty() -> {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -86,21 +111,21 @@ fun HomeScreen(
             }
 
             else -> {
-                if (state.isLoading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color.White,
-                        trackColor = YtmPalette.GlassChip,
-                    )
-                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
                     itemsIndexed(
-                        state.shelves,
-                        key = { idx, shelf -> "${idx}_${shelf.title}" }
+                        items = state.shelves,
+                        key = { idx, shelf -> "${idx}_${shelf.title}" },
+                        contentType = { _, shelf ->
+                            when {
+                                shelf.isSpeedDial -> "speed_dial"
+                                shelf.isSongs -> "songs"
+                                else -> "cards"
+                            }
+                        },
                     ) { _, shelf ->
                         HomeShelfBlock(
                             shelf = shelf,
@@ -115,7 +140,7 @@ fun HomeScreen(
                     }
 
                     if (state.continuation != null) {
-                        item(key = "home_load_more") {
+                        item(key = "home_load_more", contentType = "load_more") {
                             LoadMoreFooter(
                                 isLoading = state.isLoadingMore,
                                 onLoadMore = onLoadMore,
@@ -241,8 +266,9 @@ private fun HomeShelfBlock(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(
-                        shelf.cards,
-                        key = { idx, card -> "${idx}_${card.kind}_${card.id}" }
+                        items = shelf.cards,
+                        key = { idx, card -> "${idx}_${card.kind}_${card.id}" },
+                        contentType = { _, _ -> "card" },
                     ) { _, card ->
                         CompactCardTile(card = card, onClick = { onOpenCard(card) })
                     }
@@ -264,6 +290,7 @@ private fun SpeedDialPagerGrid(
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
@@ -342,12 +369,7 @@ private fun SpeedDialTile(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.45f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.85f),
-                    )
-                )
+                .background(SpeedDialScrimBrush)
         )
         Row(
             modifier = Modifier
@@ -393,23 +415,30 @@ private fun MultiColumnSongShelf(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        itemsIndexed(columns, key = { colIdx, _ -> "song_col_$colIdx" }) { _, columnEntries ->
+        itemsIndexed(
+            items = columns,
+            key = { colIdx, _ -> "song_col_$colIdx" },
+            contentType = { _, _ -> "song_col" },
+        ) { _, columnEntries ->
             Column(
                 modifier = Modifier.width(308.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 columnEntries.forEach { indexedTrack ->
                     val track = indexedTrack.value
-                    LibraryTrackRow(
-                        track = track,
-                        active = currentTrackId == track.id,
-                        onClick = { onPlayTracks(songs, indexedTrack.index) },
-                        menuActions = listOf(
+                    val menuActions = remember(track.id) {
+                        listOf(
                             TrackMenuAction("Play next") { onPlayNext(track) },
                             TrackMenuAction("Add to queue") { onAddToQueue(track) },
                             TrackMenuAction("Like song") { onLikeTrack(track) },
                             TrackMenuAction("Add to playlist") { onAddToPlaylist(track) },
-                        ),
+                        )
+                    }
+                    LibraryTrackRow(
+                        track = track,
+                        active = currentTrackId == track.id,
+                        onClick = { onPlayTracks(songs, indexedTrack.index) },
+                        menuActions = menuActions,
                     )
                 }
             }
