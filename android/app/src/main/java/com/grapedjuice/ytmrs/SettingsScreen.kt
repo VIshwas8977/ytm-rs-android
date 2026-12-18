@@ -12,10 +12,12 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -309,8 +311,15 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
+                    val context = LocalContext.current
+                    val appVersion = remember(context) {
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                        }.getOrNull() ?: "0.4.2-android.2"
+                    }
                     Text(
-                        text = "ytm-rs Android (GPL-3.0-only) · Port of grapedjuice/ytm-rs",
+                        text = "ytm-rs Android v$appVersion (GPL-3.0-only) · Port of grapedjuice/ytm-rs",
                         style = MaterialTheme.typography.bodySmall,
                         color = YtmPalette.TextSecondary,
                         modifier = Modifier.padding(top = 10.dp),

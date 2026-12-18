@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -111,7 +112,16 @@ fun HomeScreen(
             }
 
             else -> {
+                val listState = rememberLazyListState()
+                InfiniteScrollEffect(
+                    listState = listState,
+                    hasMore = state.continuation != null,
+                    isLoadingMore = state.isLoadingMore,
+                    bufferItems = 2,
+                    onLoadMore = onLoadMore,
+                )
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -141,10 +151,7 @@ fun HomeScreen(
 
                     if (state.continuation != null) {
                         item(key = "home_load_more", contentType = "load_more") {
-                            LoadMoreFooter(
-                                isLoading = state.isLoadingMore,
-                                onLoadMore = onLoadMore,
-                            )
+                            LoadMoreFooter(isLoading = state.isLoadingMore)
                         }
                     }
                 }

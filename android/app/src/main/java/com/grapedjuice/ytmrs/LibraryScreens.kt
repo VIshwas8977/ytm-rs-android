@@ -4,9 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -300,7 +304,15 @@ private fun LikedSongsSection(
 
         else -> {
             val allTracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+            val listState = rememberLazyListState()
+            InfiniteScrollEffect(
+                listState = listState,
+                hasMore = detail.continuation != null,
+                isLoadingMore = isLoadingMore,
+                onLoadMore = onLoadMore,
+            )
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -330,7 +342,7 @@ private fun LikedSongsSection(
                 }
                 if (detail.continuation != null) {
                     item(key = "liked_more") {
-                        LoadMoreFooter(isLoading = isLoadingMore, onLoadMore = onLoadMore)
+                        LoadMoreFooter(isLoading = isLoadingMore)
                     }
                 }
             }
@@ -415,7 +427,16 @@ fun CollectionDetailScreen(
             )
         }
 
+        val listState = rememberLazyListState()
+        InfiniteScrollEffect(
+            listState = listState,
+            hasMore = detail.continuation != null,
+            isLoadingMore = isLoadingMore,
+            onLoadMore = onLoadMore,
+        )
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -497,7 +518,7 @@ fun CollectionDetailScreen(
 
             if (detail.continuation != null) {
                 item(key = "collection_more") {
-                    LoadMoreFooter(isLoading = isLoadingMore, onLoadMore = onLoadMore)
+                    LoadMoreFooter(isLoading = isLoadingMore)
                 }
             }
         }
@@ -889,18 +910,46 @@ private fun PlayShuffleRow(
 }
 
 @Composable
-internal fun LoadMoreFooter(isLoading: Boolean, onLoadMore: () -> Unit) {
+internal fun InfiniteScrollEffect(
+    listState: LazyListState,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    bufferItems: Int = 3,
+    onLoadMore: () -> Unit,
+) {
+    val currentHasMore by rememberUpdatedState(hasMore)
+    val currentLoading by rememberUpdatedState(isLoadingMore)
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            layout.totalItemsCount > 0 && lastVisible >= (layout.totalItemsCount - 1 - bufferItems)
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                if (currentHasMore && !currentLoading) {
+                    currentOnLoadMore()
+                }
+            }
+    }
+}
+
+@Composable
+internal fun LoadMoreFooter(isLoading: Boolean) {
+    if (!isLoading) return
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-        } else {
-            OutlinedButton(onClick = onLoadMore) { Text("Load more") }
-        }
+        CircularProgressIndicator(
+            modifier = Modifier.size(26.dp),
+            strokeWidth = 2.5.dp,
+            color = Color.White,
+        )
     }
 }
 
