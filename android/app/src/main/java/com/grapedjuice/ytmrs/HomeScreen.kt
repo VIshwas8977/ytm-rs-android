@@ -1,7 +1,7 @@
 package com.grapedjuice.ytmrs
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,11 +10,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,9 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -132,44 +138,56 @@ fun HomeScreen(
                     val density = LocalDensity.current
                     val caseSizePx = with(density) { caseSize.toPx() }
                     val camDist = 14f * density.density
+                    val flingBehavior = PagerDefaults.flingBehavior(
+                        state = pagerState,
+                        pagerSnapDistance = PagerSnapDistance.atMost(cdDeck.size.coerceIn(1, 5)),
+                        snapAnimationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        snapPositionalThreshold = 0.26f,
+                    )
 
                     HorizontalPager(
                         state = pagerState,
+                        key = { idx -> cdDeck[idx].id },
                         pageSize = PageSize.Fixed(caseSize),
                         contentPadding = PaddingValues(horizontal = sidePad),
-                        beyondViewportPageCount = 2,
+                        beyondViewportPageCount = 3,
+                        flingBehavior = flingBehavior,
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
                         val item = cdDeck[page]
-                        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        val absOff = abs(pageOffset).coerceIn(0f, 2.2f)
-                        val focusStrength = (1f - absOff).coerceIn(0f, 1f)
-                        val dimFraction = (absOff * 0.48f).coerceIn(0f, 0.72f)
-
-                        // Compute desired X distance from screen center so neighbors tuck half-behind the front case.
-                        val sign = if (pageOffset >= 0f) 1f else -1f
-                        val desiredFromCenterPx = when {
-                            absOff <= 1f -> caseSizePx * 0.54f * absOff
-                            else -> caseSizePx * (0.54f + 0.24f * (absOff - 1f).coerceAtMost(1f))
+                        val zOrder by remember(page, pagerState) {
+                            derivedStateOf {
+                                val dist = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                (10 - (dist + 0.5f).toInt()).toFloat()
+                            }
                         }
-                        val shiftPx = pageOffset * caseSizePx - sign * desiredFromCenterPx
 
                         Box(
                             modifier = Modifier
                                 .size(caseSize)
-                                .zIndex(10f - absOff)
+                                .zIndex(zOrder)
                                 .graphicsLayer {
+                                    val pageOffset = (pagerState.currentPage - page) +
+                                        pagerState.currentPageOffsetFraction
+                                    val absOff = abs(pageOffset).coerceIn(0f, 2.2f)
+                                    val sign = if (pageOffset >= 0f) 1f else -1f
+
+                                    // Smooth C1 quadratic ease so side cases glide half-behind center without velocity kinks
+                                    val t = absOff.coerceAtMost(2.15f)
+                                    val desiredFromCenterPx = caseSizePx * (0.69f * t - 0.15f * t * t)
+                                    val shiftPx = pageOffset * caseSizePx - sign * desiredFromCenterPx
+
                                     cameraDistance = camDist
-                                    rotationY = (pageOffset * 48f).coerceIn(-56f, 56f)
-                                    val s = when {
-                                        absOff <= 1f -> 1f - 0.16f * absOff
-                                        else -> 0.84f - 0.12f * (absOff - 1f).coerceAtMost(1f)
-                                    }
+                                    rotationY = (sign * (52f * t - 10f * t * t)).coerceIn(-68f, 68f)
+                                    val s = (1f - 0.18f * t + 0.02f * t * t).coerceAtLeast(0.68f)
                                     scaleX = s
                                     scaleY = s
                                     translationX = shiftPx
-                                    alpha = if (absOff > 1.75f) {
-                                        (1f - (absOff - 1.75f) * 2.5f).coerceIn(0f, 1f)
+                                    alpha = if (absOff > 1.85f) {
+                                        (1f - (absOff - 1.85f) * 2.85f).coerceIn(0f, 1f)
                                     } else {
                                         1f
                                     }
@@ -178,13 +196,24 @@ fun HomeScreen(
                         ) {
                             SmokedAcrylicCdCase(
                                 item = item,
-                                focusStrength = focusStrength,
-                                dimFraction = dimFraction,
+                                offsetProvider = {
+                                    (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                },
                                 onClick = {
-                                    if (abs(pageOffset) < 0.25f) {
+                                    val off = (pagerState.currentPage - page) +
+                                        pagerState.currentPageOffsetFraction
+                                    if (abs(off) < 0.25f) {
                                         onOpenPlaylist(item.id)
                                     } else {
-                                        scope.launch { pagerState.animateScrollToPage(page) }
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(
+                                                page = page,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = 360f,
+                                                ),
+                                            )
+                                        }
                                     }
                                 },
                                 onLongClick = { showReorderSheet = true },
@@ -206,7 +235,6 @@ fun HomeScreen(
                 CdDeckScrubber(
                     pagerState = pagerState,
                     total = cdDeck.size,
-                    onJumpToPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
                 )
             }
 
@@ -285,13 +313,11 @@ fun HomeScreen(
 @Composable
 private fun SmokedAcrylicCdCase(
     item: HomeCdPlaylist,
-    focusStrength: Float,
-    dimFraction: Float,
+    offsetProvider: () -> Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val rimColor = lerp(AcrylicRimIdle, AcrylicRimFocused, focusStrength)
     val coverUrl = remember(item.thumbnailUrl) { highResArtworkUrl(item.thumbnailUrl, 900) }
     val countLabel = remember(item.subtitle) { extractTrackCountBadge(item.subtitle) }
 
@@ -300,7 +326,6 @@ private fun SmokedAcrylicCdCase(
             .fillMaxSize()
             .clip(shape)
             .background(Color(0xFF141A20))
-            .border(1.5.dp, rimColor, shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -385,11 +410,24 @@ private fun SmokedAcrylicCdCase(
             }
         }
 
-        if (dimFraction > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = dimFraction))
+        // Draw dim scrim + dynamic acrylic rim in DrawScope so scrolling causes zero recomposition
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val absOff = abs(offsetProvider()).coerceIn(0f, 2.2f)
+            val dimFraction = (absOff * 0.48f).coerceIn(0f, 0.72f)
+            if (dimFraction > 0.005f) {
+                drawRect(color = Color.Black.copy(alpha = dimFraction))
+            }
+            val focusStrength = (1f - absOff).coerceIn(0f, 1f)
+            val rimColor = lerp(AcrylicRimIdle, AcrylicRimFocused, focusStrength)
+            val strokePx = 1.5.dp.toPx()
+            val halfStroke = strokePx * 0.5f
+            val cornerPx = (12.dp.toPx() - halfStroke).coerceAtLeast(0f)
+            drawRoundRect(
+                color = rimColor,
+                topLeft = Offset(halfStroke, halfStroke),
+                size = Size(size.width - strokePx, size.height - strokePx),
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                style = Stroke(width = strokePx),
             )
         }
     }
@@ -400,11 +438,13 @@ private fun FrostedDeckFloorBloom(
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    val bloomColor0 = remember(accentColor) { accentColor.copy(alpha = 0.42f) }
+    val bloomColor1 = remember(accentColor) { accentColor.copy(alpha = 0.16f) }
     Canvas(modifier = modifier) {
         drawOval(
             brush = Brush.radialGradient(
-                0.0f to accentColor.copy(alpha = 0.42f),
-                0.55f to accentColor.copy(alpha = 0.16f),
+                0.0f to bloomColor0,
+                0.55f to bloomColor1,
                 1.0f to Color.Transparent,
                 center = Offset(size.width / 2f, size.height / 2f),
                 radius = size.width * 0.52f,
@@ -418,32 +458,65 @@ private fun FrostedDeckFloorBloom(
 private fun CdDeckScrubber(
     pagerState: PagerState,
     total: Int,
-    onJumpToPage: (Int) -> Unit,
 ) {
     if (total <= 1) {
         Spacer(Modifier.height(16.dp))
         return
     }
-    val rawFraction = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) /
-        (total - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-    val smoothFraction by animateFloatAsState(
-        targetValue = rawFraction,
-        animationSpec = tween(durationMillis = 80),
-        label = "cd_scrubber",
-    )
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val thumbFraction = remember(total) { (1f / total.toFloat()).coerceIn(0.18f, 0.40f) }
+    val trackWidthDp = 196.dp
+    val maxTravelPx = remember(density, thumbFraction) {
+        with(density) { (trackWidthDp * (1f - thumbFraction)).toPx() }.coerceAtLeast(0f)
+    }
 
     Box(
         modifier = Modifier
             .padding(top = 12.dp)
-            .width(196.dp)
+            .width(trackWidthDp)
             .height(22.dp)
-            .pointerInput(total) {
-                detectHorizontalDragGestures { change, _ ->
+            .pointerInput(total, pagerState) {
+                detectTapGestures { offset ->
+                    val pct = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    val target = (pct * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            page = target,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 360f,
+                            ),
+                        )
+                    }
+                }
+            }
+            .pointerInput(total, pagerState) {
+                val snapBack: () -> Unit = {
+                    scope.launch {
+                        val nearest = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                            .roundToInt()
+                            .coerceIn(0, total - 1)
+                        pagerState.animateScrollToPage(
+                            page = nearest,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 360f,
+                            ),
+                        )
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragEnd = snapBack,
+                    onDragCancel = snapBack,
+                ) { change, _ ->
                     change.consume()
                     val pct = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    val target = (pct * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                    if (target != pagerState.currentPage) {
-                        onJumpToPage(target)
+                    val continuous = pct * (total - 1).coerceAtLeast(1)
+                    val nearest = continuous.roundToInt().coerceIn(0, total - 1)
+                    val frac = (continuous - nearest).coerceIn(-0.5f, 0.5f)
+                    scope.launch {
+                        pagerState.scrollToPage(nearest, frac)
                     }
                 }
             },
@@ -456,13 +529,15 @@ private fun CdDeckScrubber(
                 .clip(RoundedCornerShape(2.dp))
                 .background(Color.White.copy(alpha = 0.14f))
         ) {
-            val thumbFraction = (1f / total.toFloat()).coerceIn(0.18f, 0.40f)
-            val travelDp = 196.dp * (1f - thumbFraction)
             Box(
                 modifier = Modifier
-                    .offset(x = travelDp * smoothFraction)
                     .fillMaxWidth(thumbFraction)
                     .fillMaxHeight()
+                    .graphicsLayer {
+                        val rawPos = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) /
+                            (total - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                        translationX = rawPos * maxTravelPx
+                    }
                     .clip(RoundedCornerShape(2.dp))
                     .background(Color.White)
             )
