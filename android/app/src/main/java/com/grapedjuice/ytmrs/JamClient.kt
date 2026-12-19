@@ -62,6 +62,10 @@ data class JamUiState(
     val displayName: String = "Guest",
     val error: String? = null,
     val notice: String? = null,
+    val activeTab: Int = 0, // 0 = Room, 1 = Chat
+    val chatMessages: List<JamChatMessage> = emptyList(),
+    val unreadChatCount: Int = 0,
+    val typingUsers: List<String> = emptyList(),
 ) {
     val isActive: Boolean
         get() = status == JamConnectionStatus.CONNECTED ||
@@ -353,7 +357,6 @@ class JamClient(
     private val client = YtmApplication.sharedHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(25, TimeUnit.SECONDS)
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())

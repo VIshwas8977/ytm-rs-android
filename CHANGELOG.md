@@ -2,6 +2,14 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.28
+- **Ephemeral E2E-encrypted Jam chat (WhatsApp-style, RAM-only):**
+  - Added **Room / Chat** tabs inside the Jam sheet with a live unread message badge on both the Chat tab and the top-bar Jam icon.
+  - Messages, replies, reactions, and typing indicators are **AES-256-GCM encrypted** using a room-code-derived key (sent over an opaque SHA-256 topic with `Cache: no`).
+  - **Zero storage:** never written to SharedPreferences, SQLite, files, or logs; automatically purged from RAM **1 hour** after sending and wiped instantly when leaving/ending Jam or closing the app.
+  - WhatsApp-style bubbles (yours right, friends left with colored names), timestamps + tick, **Reply** (long-press or tap), **Emoji quick-reactions** (`❤️`, `🔥`, `😂`, `👍`, `😮`, `🎵`), and live **typing indicator**.
+- **Fixed unexpected host handoff in Jam:** removed conflicting OkHttp binary WebSocket `.pingInterval(25s)` frames (keeping only app-level text `"ping"` matching Cloudflare's auto-response pair) and guarded `joinJam` so opening your own room link focuses the Jam sheet instead of reconnecting and triggering host handoff.
+
 ## v0.4.2-android.27
 - **Fixed Jam `malformed state` error:** the relay server strictly requires `"by"` to always be a JSON object (`{}`) on every `state` frame; `JamClient.sendState` now always includes `"by"` and `"owner"` and filters/clamps `vid`/`index`/`queue` strictly before sending.
 - **Direct in-app Jam invite links:** changed shared invite URLs to `ytmrs://jam?c=CODE` (opens directly into ytm-rs Android and auto-joins the room instead of redirecting to `aerimusic.app`), and added an `aerimusic.app/jam` intent filter so even existing web links open in our app.

@@ -251,6 +251,9 @@ class MainViewModel(
     }
     private var autoRadioJob: kotlinx.coroutines.Job? = null
     private var jamClient: JamClient? = null
+    private var jamChatClient: JamChatClient? = null
+    private var jamChatPruneJob: kotlinx.coroutines.Job? = null
+    private val jamTypingDeadlines = mutableMapOf<String, Pair<String, Long>>() // senderId -> (name, expiresAt)
     private var jamTickJob: kotlinx.coroutines.Job? = null
     private val jamAddedBy = mutableMapOf<String, String>()
     @Volatile
@@ -2175,6 +2178,7 @@ class MainViewModel(
     fun stopPlaybackAndClear() {
         jamTickJob?.cancel()
         jamTickJob = null
+        stopJamChatAndWipe()
         jamClient?.leaveRoom()
         jamClient = null
         controller?.run {
@@ -2639,12 +2643,164 @@ class MainViewModel(
             }
             return
         }
+        // Guard against re-connecting to the room we're already inside (which would drop host role).
+        val cur = _state.value.jamState
+        if (cur.isActive && cur.code == normalized) {
+            openJamSheet()
+            return
+        }
         connectJam(code = normalized, create = false)
+    }
+
+    fun selectJamTab(tab: Int) {
+        _state.update {
+            it.copy(
+                jamState = it.jamState.copy(
+                    activeTab = tab,
+                    unreadChatCount = if (tab == 1) 0 else it.jamState.unreadChatCount,
+                )
+            )
+        }
+    }
+
+    fun sendJamChatMessage(text: String, replyTo: JamChatMessage?) {
+        val sent = jamChatClient?.sendMessage(text, replyTo) ?: return
+        _state.update { cur ->
+            val pruned = pruneExpiredMessages(cur.jamState.chatMessages + sent)
+            cur.copy(jamState = cur.jamState.copy(chatMessages = pruned))
+        }
+    }
+
+    fun reactJamChatMessage(messageId: String, emoji: String?) {
+        val myId = _state.value.jamState.youId.orEmpty()
+        if (myId.isEmpty()) return
+        jamChatClient?.sendReaction(messageId, emoji)
+        applyJamChatReaction(messageId, myId, emoji)
+    }
+
+    fun notifyJamTyping() {
+        jamChatClient?.sendTyping()
+    }
+
+    private fun startJamChat(code: String) {
+        stopJamChatAndWipe()
+        val chat = JamChatClient(
+            roomCode = code,
+            myIdProvider = { _state.value.jamState.youId.orEmpty() },
+            myNameProvider = { _state.value.jamState.displayName.ifBlank { "Guest" } },
+            onEvent = ::handleJamChatEvent,
+        )
+        jamChatClient = chat
+        chat.start()
+        jamChatPruneJob = viewModelScope.launch(Dispatchers.Main) {
+            while (jamChatClient != null) {
+                kotlinx.coroutines.delay(15_000L)
+                val now = System.currentTimeMillis()
+                val activeTyping = synchronized(jamTypingDeadlines) {
+                    jamTypingDeadlines.entries.removeAll { it.value.second <= now }
+                    jamTypingDeadlines.values.map { it.first }.distinct()
+                }
+                _state.update { cur ->
+                    val pruned = pruneExpiredMessages(cur.jamState.chatMessages, now)
+                    if (pruned.size == cur.jamState.chatMessages.size && activeTyping == cur.jamState.typingUsers) {
+                        cur
+                    } else {
+                        cur.copy(
+                            jamState = cur.jamState.copy(
+                                chatMessages = pruned,
+                                typingUsers = activeTyping,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopJamChatAndWipe() {
+        jamChatPruneJob?.cancel()
+        jamChatPruneJob = null
+        jamChatClient?.close()
+        jamChatClient = null
+        synchronized(jamTypingDeadlines) { jamTypingDeadlines.clear() }
+        _state.update {
+            it.copy(
+                jamState = it.jamState.copy(
+                    chatMessages = emptyList(),
+                    unreadChatCount = 0,
+                    typingUsers = emptyList(),
+                    activeTab = 0,
+                )
+            )
+        }
+    }
+
+    private fun pruneExpiredMessages(
+        list: List<JamChatMessage>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<JamChatMessage> = list.filter { nowMs - it.sentAtMs < JamChatClient.ONE_HOUR_MS }
+
+    private fun applyJamChatReaction(messageId: String, senderId: String, emoji: String?) {
+        _state.update { cur ->
+            val updated = cur.jamState.chatMessages.map { msg ->
+                if (msg.id != messageId) msg
+                else {
+                    val nextMap = msg.reactions.toMutableMap()
+                    if (emoji.isNullOrBlank()) nextMap.remove(senderId) else nextMap[senderId] = emoji
+                    msg.copy(reactions = nextMap)
+                }
+            }
+            cur.copy(jamState = cur.jamState.copy(chatMessages = updated))
+        }
+    }
+
+    private fun handleJamChatEvent(event: JamChatEvent) {
+        when (event) {
+            is JamChatEvent.MessageReceived -> {
+                _state.update { cur ->
+                    val isViewingChat = cur.jamState.showSheet && cur.jamState.activeTab == 1
+                    val nextUnread = if (isViewingChat) 0 else cur.jamState.unreadChatCount + 1
+                    val pruned = pruneExpiredMessages(cur.jamState.chatMessages + event.message)
+                    synchronized(jamTypingDeadlines) { jamTypingDeadlines.remove(event.message.senderId) }
+                    val activeTyping = synchronized(jamTypingDeadlines) {
+                        jamTypingDeadlines.values.map { it.first }.distinct()
+                    }
+                    cur.copy(
+                        jamState = cur.jamState.copy(
+                            chatMessages = pruned,
+                            unreadChatCount = nextUnread,
+                            typingUsers = activeTyping,
+                        )
+                    )
+                }
+            }
+
+            is JamChatEvent.ReactionReceived -> {
+                applyJamChatReaction(event.messageId, event.senderId, event.emoji)
+            }
+
+            is JamChatEvent.TypingReceived -> {
+                val now = System.currentTimeMillis()
+                val activeTyping = synchronized(jamTypingDeadlines) {
+                    jamTypingDeadlines[event.senderId] = event.senderName to (now + 4_000L)
+                    jamTypingDeadlines.entries.removeAll { it.value.second <= now }
+                    jamTypingDeadlines.values.map { it.first }.distinct()
+                }
+                _state.update { cur ->
+                    cur.copy(jamState = cur.jamState.copy(typingUsers = activeTyping))
+                }
+            }
+
+            is JamChatEvent.Error -> {
+                android.widget.Toast.makeText(application, event.message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun connectJam(code: String, create: Boolean) {
         jamTickJob?.cancel()
         jamTickJob = null
+        stopJamChatAndWipe()
         jamClient?.leaveRoom()
         jamClient = null
         jamAddedBy.clear()
@@ -2666,6 +2822,7 @@ class MainViewModel(
                     members = emptyList(),
                     youId = null,
                     hostId = null,
+                    activeTab = 0,
                 )
             )
         }
@@ -2678,12 +2835,14 @@ class MainViewModel(
         )
         jamClient = client
         client.start()
+        startJamChat(code)
     }
 
     fun leaveOrEndJam() {
         val isHost = _state.value.jamState.isHost
         jamTickJob?.cancel()
         jamTickJob = null
+        stopJamChatAndWipe()
         val client = jamClient
         jamClient = null
         jamAddedBy.clear()
@@ -2810,6 +2969,7 @@ class MainViewModel(
             is JamEvent.Closed -> {
                 jamTickJob?.cancel()
                 jamTickJob = null
+                stopJamChatAndWipe()
                 jamClient = null
                 _state.update {
                     it.copy(
@@ -2997,6 +3157,7 @@ class MainViewModel(
 
     override fun onCleared() {
         jamTickJob?.cancel()
+        stopJamChatAndWipe()
         jamClient?.leaveRoom()
         jamClient = null
         if (PlaybackSkipBridge.onSkipRequested === skipCallback) {
@@ -3544,7 +3705,24 @@ fun YtmScreen(
                                     modifier = Modifier.size(21.dp),
                                 )
                             }
-                            if (state.jamState.isActive) {
+                            if (state.jamState.unreadChatCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 2.dp, end = 2.dp)
+                                        .clip(CircleShape)
+                                        .background(YtmPalette.RedAccent)
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (state.jamState.unreadChatCount > 9) "9+" else state.jamState.unreadChatCount.toString(),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
+                            } else if (state.jamState.isActive) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -4042,12 +4220,16 @@ fun YtmScreen(
             JamBottomSheet(
                 state = state.jamState,
                 onDismiss = viewModel::dismissJamSheet,
+                onSelectTab = viewModel::selectJamTab,
                 onUpdateDisplayName = viewModel::updateJamDisplayName,
                 onHostJam = viewModel::hostJam,
                 onJoinJam = viewModel::joinJam,
                 onSetGuestControl = viewModel::setJamGuestControl,
                 onSetGuestQueue = viewModel::setJamGuestQueue,
                 onLeaveOrEnd = viewModel::leaveOrEndJam,
+                onSendChatMessage = viewModel::sendJamChatMessage,
+                onReactChatMessage = viewModel::reactJamChatMessage,
+                onTypingChanged = viewModel::notifyJamTyping,
             )
         }
     }
