@@ -96,12 +96,16 @@ private val AcrylicRimIdle = Color(0x40FFFFFF)
 fun HomeScreen(
     cdDeck: List<HomeCdPlaylist>,
     libraryPlaylistsState: LibrarySectionState<List<CardItem>>,
+    libraryAlbumsState: LibrarySectionState<List<CardItem>> = LibrarySectionState(),
     isSignedIn: Boolean,
     gradientPalette: DynamicGradientPalette = DefaultGradientPalette,
     playingPlaylistId: String? = null,
     onOpenPlaylist: (String) -> Unit,
+    onOpenDeckItem: (HomeCdPlaylist) -> Unit = { onOpenPlaylist(it.id) },
     onPlayPlaylist: (String) -> Unit,
+    onPlayDeckItem: (HomeCdPlaylist) -> Unit = { onPlayPlaylist(it.id) },
     onEnsureLibraryPlaylists: (Boolean) -> Unit,
+    onEnsureLibraryAlbums: (Boolean) -> Unit = {},
     onTogglePlaylistInDeck: (CardItem) -> Unit,
     onRemoveFromDeck: (String) -> Unit,
     onMoveInDeck: (Int, Int) -> Unit,
@@ -117,7 +121,10 @@ fun HomeScreen(
         if (safeDeck.isEmpty()) {
             CdDeckEmptyState(
                 onAddClick = {
-                    if (isSignedIn) onEnsureLibraryPlaylists(false)
+                    if (isSignedIn) {
+                        onEnsureLibraryPlaylists(false)
+                        onEnsureLibraryAlbums(false)
+                    }
                     showAddSheet = true
                 },
             )
@@ -215,7 +222,7 @@ fun HomeScreen(
                                     val off = (pagerState.currentPage - page) +
                                         pagerState.currentPageOffsetFraction
                                     if (abs(off) < 0.25f) {
-                                        onOpenPlaylist(item.id)
+                                        onOpenDeckItem(item)
                                     } else {
                                         scope.launch {
                                             pagerState.animateScrollToPage(
@@ -261,7 +268,7 @@ fun HomeScreen(
                     .clip(CircleShape)
                     .background(Color.White)
                     .clickable(enabled = activePlaylist != null && !isLoadingActivePlay) {
-                        activePlaylist?.let { onPlayPlaylist(it.id) }
+                        activePlaylist?.let { onPlayDeckItem(it) }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -311,14 +318,17 @@ fun HomeScreen(
                         .clip(CircleShape)
                         .background(Color.White)
                         .clickable {
-                            if (isSignedIn) onEnsureLibraryPlaylists(false)
+                            if (isSignedIn) {
+                                onEnsureLibraryPlaylists(false)
+                                onEnsureLibraryAlbums(false)
+                            }
                             showAddSheet = true
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
-                        contentDescription = "Add playlists",
+                        contentDescription = "Add playlists or albums",
                         tint = YtmPalette.CanvasBase,
                         modifier = Modifier.size(22.dp),
                     )
@@ -331,9 +341,12 @@ fun HomeScreen(
         AddPlaylistsToCdSheet(
             isSignedIn = isSignedIn,
             playlistsState = libraryPlaylistsState,
+            albumsState = libraryAlbumsState,
             deckIds = remember(safeDeck) { safeDeck.map { it.id }.toSet() },
             onDismiss = { showAddSheet = false },
-            onRefresh = { onEnsureLibraryPlaylists(true) },
+            onRefreshPlaylists = { onEnsureLibraryPlaylists(true) },
+            onRefreshAlbums = { onEnsureLibraryAlbums(true) },
+            onEnsureAlbumsLoaded = { if (isSignedIn) onEnsureLibraryAlbums(false) },
             onSignInClick = {
                 showAddSheet = false
                 onSignInClick()
@@ -642,7 +655,7 @@ private fun CdDeckEmptyState(
         ) {
             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Add playlists", fontWeight = FontWeight.SemiBold)
+            Text("Add playlists or albums", fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -652,12 +665,18 @@ private fun CdDeckEmptyState(
 private fun AddPlaylistsToCdSheet(
     isSignedIn: Boolean,
     playlistsState: LibrarySectionState<List<CardItem>>,
+    albumsState: LibrarySectionState<List<CardItem>>,
     deckIds: Set<String>,
     onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
+    onRefreshPlaylists: () -> Unit,
+    onRefreshAlbums: () -> Unit,
+    onEnsureAlbumsLoaded: () -> Unit,
     onSignInClick: () -> Unit,
     onToggleCard: (CardItem) -> Unit,
 ) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Playlists, 1 = Albums
+    val activeState = if (selectedTab == 0) playlistsState else albumsState
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF121417),
@@ -675,21 +694,41 @@ private fun AddPlaylistsToCdSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Add playlists to CD deck",
+                    text = "Add to CD deck",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 if (isSignedIn) {
-                    IconButton(onClick = onRefresh) {
+                    IconButton(onClick = {
+                        if (selectedTab == 0) onRefreshPlaylists() else onRefreshAlbums()
+                    }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh library playlists",
+                            contentDescription = "Refresh library",
                             tint = YtmPalette.TextSecondary,
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            if (isSignedIn) {
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassFilterChip(
+                        text = "Playlists",
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                    )
+                    GlassFilterChip(
+                        text = "Albums",
+                        selected = selectedTab == 1,
+                        onClick = {
+                            selectedTab = 1
+                            onEnsureAlbumsLoaded()
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             when {
                 !isSignedIn -> {
                     Column(
@@ -699,7 +738,7 @@ private fun AddPlaylistsToCdSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "Sign in to pick playlists from your YouTube Music library.",
+                            text = "Sign in to pick playlists and albums from your YouTube Music library.",
                             color = YtmPalette.TextSecondary,
                             textAlign = TextAlign.Center,
                         )
@@ -716,7 +755,7 @@ private fun AddPlaylistsToCdSheet(
                     }
                 }
 
-                playlistsState.isLoading && playlistsState.data == null -> {
+                activeState.isLoading && activeState.data == null -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -727,7 +766,7 @@ private fun AddPlaylistsToCdSheet(
                     }
                 }
 
-                playlistsState.error != null && playlistsState.data == null -> {
+                activeState.error != null && activeState.data == null -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -735,24 +774,30 @@ private fun AddPlaylistsToCdSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = friendlyErrorMessage(playlistsState.error),
-                            color = if (isNetworkErrorMessage(playlistsState.error)) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
+                            text = friendlyErrorMessage(activeState.error),
+                            color = if (isNetworkErrorMessage(activeState.error)) YtmPalette.TextSecondary else Color(0xFFFFB4AB),
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = onRefresh) { Text("Retry") }
+                        OutlinedButton(onClick = {
+                            if (selectedTab == 0) onRefreshPlaylists() else onRefreshAlbums()
+                        }) { Text("Retry") }
                     }
                 }
 
                 else -> {
-                    val playlists = remember(playlistsState.data) {
-                        playlistsState.data.orEmpty()
+                    val itemsList = remember(activeState.data) {
+                        activeState.data.orEmpty()
                             .filter { it.id.isNotBlank() }
                             .distinctBy { it.id }
                     }
-                    if (playlists.isEmpty()) {
+                    if (itemsList.isEmpty()) {
                         Text(
-                            text = "No library playlists found.",
+                            text = if (selectedTab == 0) {
+                                "No library playlists found."
+                            } else {
+                                "No saved albums yet. Open an album and tap \"Add album to library\" to add it here."
+                            },
                             color = YtmPalette.TextSecondary,
                             modifier = Modifier.padding(vertical = 24.dp),
                         )
@@ -764,7 +809,7 @@ private fun AddPlaylistsToCdSheet(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             contentPadding = PaddingValues(bottom = 16.dp),
                         ) {
-                            itemsIndexed(playlists, key = { _, p -> p.id }) { _, card ->
+                            itemsIndexed(itemsList, key = { _, p -> "${p.kind}_${p.id}" }) { _, card ->
                                 val added = deckIds.contains(card.id)
                                 Row(
                                     modifier = Modifier

@@ -10,10 +10,15 @@ data class HomeCdPlaylist(
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String?,
+    val isAlbum: Boolean = false,
 ) {
     fun toCardItem(): CardItem = CardItem(
         id = id,
-        kind = uniffi.ytm_android_bindings.CardKind.PLAYLIST,
+        kind = if (isAlbum) {
+            uniffi.ytm_android_bindings.CardKind.ALBUM
+        } else {
+            uniffi.ytm_android_bindings.CardKind.PLAYLIST
+        },
         title = title,
         subtitle = subtitle,
         thumbnailUrl = thumbnailUrl,
@@ -41,6 +46,9 @@ internal class HomeCollectionsStore(context: Context) {
                             title = obj.optString("title", "Playlist"),
                             subtitle = obj.optString("subtitle", ""),
                             thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            isAlbum = obj.optBoolean("isAlbum", false) ||
+                                id.startsWith("MPREb_") ||
+                                id.startsWith("OLAK"),
                         )
                     )
                 }
@@ -60,6 +68,7 @@ internal class HomeCollectionsStore(context: Context) {
                         put("title", item.title)
                         put("subtitle", item.subtitle)
                         put("thumbnailUrl", item.thumbnailUrl ?: "")
+                        put("isAlbum", item.isAlbum)
                     }
                 )
             }

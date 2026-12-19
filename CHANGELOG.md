@@ -2,6 +2,10 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.25
+- **Albums in the Home 3D CD carousel:** added **Playlists / Albums** tabs inside the `+` **Add to CD deck** picker sheet so saved albums can be added, reordered, and removed alongside playlists.
+- Persists `isAlbum` on `HomeCdPlaylist` (backwards-compatible with existing saved playlists), opens the album page when tapping an album CD case, and plays the album via `bridge.album(id)` when tapping the bottom-left Play button.
+
 ## v0.4.2-android.24
 - **Persisted sorting across Library & Downloads:**
   - **Library → Playlists:** sort by `Date added / Default`, `Title (A–Z)`, `Title (Z–A)`, `Most tracks`, or `Fewest tracks`.

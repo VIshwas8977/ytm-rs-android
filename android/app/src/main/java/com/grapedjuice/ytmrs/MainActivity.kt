@@ -714,8 +714,16 @@ class MainViewModel(
         ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = force)
     }
 
+    fun ensureLibraryAlbumsForPicker(force: Boolean) {
+        if (_state.value.account == null) return
+        ensureLibraryTabLoaded(LibrarySubTab.ALBUMS, force = force)
+    }
+
     fun togglePlaylistInCdDeck(card: CardItem) {
         if (card.id.isBlank()) return
+        val isAlbum = card.kind == CardKind.ALBUM ||
+            card.id.startsWith("MPREb_") ||
+            card.id.startsWith("OLAK")
         _state.update { cur ->
             val exists = cur.homeCdDeck.any { it.id == card.id }
             val nextDeck = if (exists) {
@@ -726,10 +734,19 @@ class MainViewModel(
                     title = card.title,
                     subtitle = card.subtitle,
                     thumbnailUrl = card.thumbnailUrl,
+                    isAlbum = isAlbum,
                 )
             }.filter { it.id.isNotBlank() }.distinctBy { it.id }
             homeCollectionsStore.saveCdDeck(nextDeck)
             cur.copy(homeCdDeck = nextDeck)
+        }
+    }
+
+    fun openDeckItem(item: HomeCdPlaylist) {
+        if (item.isAlbum || item.id.startsWith("MPREb_") || item.id.startsWith("OLAK")) {
+            openAlbum(item.id)
+        } else {
+            openPlaylist(item.id)
         }
     }
 
@@ -1474,7 +1491,17 @@ class MainViewModel(
         }
     }
 
+    fun playDeckItem(item: HomeCdPlaylist) {
+        val isAlbum = item.isAlbum || item.id.startsWith("MPREb_") || item.id.startsWith("OLAK")
+        playDeckCollection(item.id, isAlbum = isAlbum)
+    }
+
     fun playDeckPlaylist(id: String) {
+        val isAlbum = id.startsWith("MPREb_") || id.startsWith("OLAK")
+        playDeckCollection(id, isAlbum = isAlbum)
+    }
+
+    private fun playDeckCollection(id: String, isAlbum: Boolean) {
         if (_state.value.playingDeckPlaylistId != null) return
         val downloadedTracks = DownloadsStore.buildOfflineCollectionTracks(application, id)
         if (downloadedTracks.isNotEmpty()) {
@@ -1483,7 +1510,11 @@ class MainViewModel(
         }
         _state.update { it.copy(playingDeckPlaylistId = id, error = null) }
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { bridge.playlist(id, null) } }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (isAlbum) bridge.album(id) else bridge.playlist(id, null)
+                }
+            }
                 .onSuccess { detail ->
                     _state.update { it.copy(playingDeckPlaylistId = null) }
                     val tracks = detail.tracks.map { it.track }
@@ -3188,12 +3219,16 @@ fun YtmScreen(
                             HomeScreen(
                                 cdDeck = state.homeCdDeck,
                                 libraryPlaylistsState = state.playlistsState,
+                                libraryAlbumsState = state.albumsState,
                                 isSignedIn = state.account != null,
                                 gradientPalette = songPalette,
                                 playingPlaylistId = state.playingDeckPlaylistId,
                                 onOpenPlaylist = viewModel::openPlaylist,
+                                onOpenDeckItem = viewModel::openDeckItem,
                                 onPlayPlaylist = viewModel::playDeckPlaylist,
+                                onPlayDeckItem = viewModel::playDeckItem,
                                 onEnsureLibraryPlaylists = viewModel::ensureLibraryPlaylistsForPicker,
+                                onEnsureLibraryAlbums = viewModel::ensureLibraryAlbumsForPicker,
                                 onTogglePlaylistInDeck = viewModel::togglePlaylistInCdDeck,
                                 onRemoveFromDeck = viewModel::removeFromCdDeck,
                                 onMoveInDeck = viewModel::moveCdDeckItem,

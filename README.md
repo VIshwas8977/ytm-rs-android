@@ -4,13 +4,13 @@
   <p><strong>Native Android YouTube Music client powered by Rust <code>ytm-core</code>, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.24/ytm-rs-v0.4.2-android.24-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.25/ytm-rs-v0.4.2-android.25-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.24/ytm-rs-v0.4.2-android.24-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.24)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.25/ytm-rs-v0.4.2-android.25-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.25)</strong></a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest">Release Notes</a> ·
     <a href="#features">Features</a> ·
@@ -24,9 +24,9 @@
 
 Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 
-### Latest: [`v0.4.2-android.24`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.24)
-- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.24-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.24/ytm-rs-v0.4.2-android.24-arm64-release.apk)
-- **Highlights:** Adds **persisted sorting across every Library & Downloads tab** — Playlists (`Default`, `A–Z`, `Z–A`, `Most/Fewest tracks`), Albums (`Default`, `A–Z`, `Z–A`, `Artist`, `Newest/Oldest year`), Artists (`Default`, `A–Z`, `Z–A`), Liked Songs & Playlist/Album detail pages (`Date added`, `Oldest`, `A–Z`, `Z–A`, `Artist`, `Shortest/Longest duration`), and Downloads (`Artists`, `Playlists`, `Songs`, plus artist/playlist detail pages). See [CHANGELOG.md](CHANGELOG.md) for full release history.
+### Latest: [`v0.4.2-android.25`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.25)
+- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.25-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.25/ytm-rs-v0.4.2-android.25-arm64-release.apk)
+- **Highlights:** Adds **albums to the Home 3D CD carousel** — switch between **Playlists** and **Albums** inside the `+` picker sheet, persist album cases across restarts, tap an album CD case to open its album page, and play albums straight from the bottom-left Play button. See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 > **Install note:** Tap the direct `.apk` asset link above and open it on your Android (`arm64-v8a`) phone. Future versions prompt automatically on cold boot (or check manually in **Settings → App updates**).
 
