@@ -2,6 +2,12 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.27
+- **Fixed Jam `malformed state` error:** the relay server strictly requires `"by"` to always be a JSON object (`{}`) on every `state` frame; `JamClient.sendState` now always includes `"by"` and `"owner"` and filters/clamps `vid`/`index`/`queue` strictly before sending.
+- **Direct in-app Jam invite links:** changed shared invite URLs to `ytmrs://jam?c=CODE` (opens directly into ytm-rs Android and auto-joins the room instead of redirecting to `aerimusic.app`), and added an `aerimusic.app/jam` intent filter so even existing web links open in our app.
+- **Full-bleed Ambilight glow:** moved the blurred album-art Ambilight layer from behind the padded cover art box to the **full Now Playing screen** with a smooth vertical readability scrim (eliminates the clipped square rectangle).
+- Removed accidentally committed `.kotlin/errors/` log file.
+
 ## v0.4.2-android.26
 - **Jam (listen together):** added a Jam button right beside the Profile button in the top bar (shows a live green dot when connected).
 - Host a room with a generated **6-character alphanumeric code** (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`) and a **shareable invite link** (with Copy code & Share link buttons plus deep-link intent filters for `ytmrs://jam?c=...` and `https://grapedjuice.github.io/ytm-rs/jam/?c=...`).

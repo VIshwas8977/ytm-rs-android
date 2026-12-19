@@ -138,7 +138,7 @@ object JamProtocol {
     }
 
     fun shareLink(code: String): String =
-        "https://grapedjuice.github.io/ytm-rs/jam/?c=$code"
+        "ytmrs://jam?c=$code"
 
     /**
      * Accepts a raw 6-character code (with optional spaces/dashes), a Morphe `JM`-prefixed
@@ -609,20 +609,23 @@ class JamClient(
     }
 
     fun sendState(state: JamRoomState) {
+        val validQueue = state.queue.filter { JamProtocol.isValidVideoId(it.id) }
+        val safeIndex = if (validQueue.isEmpty()) 0 else state.index.coerceIn(0, validQueue.lastIndex)
+        val safeVid = if (JamProtocol.isValidVideoId(state.vid)) state.vid else validQueue.getOrNull(safeIndex)?.id.orEmpty()
         val obj = JSONObject().apply {
             put("t", "state")
             val qArr = JSONArray()
-            state.queue.forEach { qArr.put(JamProtocol.trackToJson(it)) }
+            validQueue.forEach { qArr.put(JamProtocol.trackToJson(it)) }
             put("queue", qArr)
-            put("index", state.index)
-            put("vid", state.vid)
+            put("index", safeIndex)
+            put("vid", safeVid)
             put("pos", state.posMs.coerceAtLeast(0L))
             put("playing", state.playing)
-            if (state.by.isNotEmpty()) {
-                val byObj = JSONObject()
-                state.by.forEach { (k, v) -> byObj.put(k, v) }
-                put("by", byObj)
-            }
+            // Relay server requires "by" to ALWAYS be a JSON object (even when empty).
+            val byObj = JSONObject()
+            state.by.forEach { (k, v) -> byObj.put(k, v) }
+            put("by", byObj)
+            put("owner", JSONObject())
         }
         sendRaw(obj.toString())
     }

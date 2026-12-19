@@ -87,6 +87,16 @@ fun NowPlayingOverlay(
     onOpenLyrics: () -> Unit,
     onArtistClick: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val coverCandidates = remember(track.thumbnailUrl) {
+        artworkCandidateUrls(track.thumbnailUrl, 1200)
+    }
+    var candidateIdx by remember(track.thumbnailUrl) { mutableIntStateOf(0) }
+    val activeCoverUrl = coverCandidates.getOrNull(candidateIdx) ?: track.thumbnailUrl
+    val ambilightUrl = remember(track.thumbnailUrl) {
+        highResArtworkUrl(track.thumbnailUrl, 240) ?: track.thumbnailUrl
+    }
+
     val backdropBrush = remember(gradientPalette) {
         Brush.verticalGradient(
             0.0f to gradientPalette.accentColor,
@@ -94,7 +104,16 @@ fun NowPlayingOverlay(
             1.0f to YtmPalette.CanvasBase,
         )
     }
-    Column(
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            0.0f to Color.Black.copy(alpha = 0.28f),
+            0.38f to Color.Black.copy(alpha = 0.14f),
+            0.72f to Color.Black.copy(alpha = 0.52f),
+            1.0f to YtmPalette.CanvasBase.copy(alpha = 0.90f),
+        )
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(backdropBrush)
@@ -102,12 +121,59 @@ fun NowPlayingOverlay(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            ),
     ) {
+        // Full-bleed edge-to-edge Ambilight backdrop across the entire Now Playing page.
+        if (ambilightEnabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ambilightUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(ambilightUrl)
+                        .size(160, 160)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = ambilightIntensity.scale
+                            scaleY = ambilightIntensity.scale
+                            alpha = ambilightIntensity.alpha
+                        }
+                        .blur(
+                            radius = (ambilightIntensity.blurDp + 24f).dp,
+                            edgeTreatment = BlurredEdgeTreatment.Rectangle,
+                        ),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                0.0f to gradientPalette.accentColor.copy(alpha = ambilightIntensity.alpha),
+                                0.65f to gradientPalette.topColor.copy(alpha = ambilightIntensity.alpha * 0.6f),
+                                1.0f to YtmPalette.CanvasBase,
+                            )
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimBrush)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -156,67 +222,12 @@ fun NowPlayingOverlay(
             val currentOnNext by rememberUpdatedState(onNext)
             val currentOnPrevious by rememberUpdatedState(onPrevious)
 
-            val context = LocalContext.current
-            val coverCandidates = remember(track.thumbnailUrl) {
-                artworkCandidateUrls(track.thumbnailUrl, 1200)
-            }
-            var candidateIdx by remember(track.thumbnailUrl) { mutableIntStateOf(0) }
-            val activeCoverUrl = coverCandidates.getOrNull(candidateIdx) ?: track.thumbnailUrl
-            val ambilightUrl = remember(track.thumbnailUrl) {
-                highResArtworkUrl(track.thumbnailUrl, 240) ?: track.thumbnailUrl
-            }
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
                     .aspectRatio(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                // Native Ambilight halo behind the cover art (real blurred edge diffusion on Android 12+).
-                if (ambilightEnabled) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ambilightUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(ambilightUrl)
-                                .size(128, 128)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationX = artworkSwipeOffset.value * 0.72f
-                                    scaleX = ambilightIntensity.scale
-                                    scaleY = ambilightIntensity.scale
-                                    alpha = ambilightIntensity.alpha
-                                }
-                                .blur(
-                                    radius = ambilightIntensity.blurDp.dp,
-                                    edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                                ),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationX = artworkSwipeOffset.value * 0.72f
-                                    scaleX = ambilightIntensity.scale + 0.14f
-                                    scaleY = ambilightIntensity.scale + 0.14f
-                                    alpha = ambilightIntensity.alpha
-                                }
-                                .background(
-                                    Brush.radialGradient(
-                                        0.0f to gradientPalette.accentColor.copy(alpha = 0.95f),
-                                        0.55f to gradientPalette.topColor.copy(alpha = 0.55f),
-                                        1.0f to Color.Transparent,
-                                    )
-                                )
-                        )
-                    }
-                }
-
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -470,6 +481,7 @@ fun NowPlayingOverlay(
                 }
             }
         }
+    }
 }
 
 /**
