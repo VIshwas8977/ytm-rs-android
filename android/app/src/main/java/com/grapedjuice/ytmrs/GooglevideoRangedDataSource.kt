@@ -98,9 +98,9 @@ internal class GooglevideoRangedDataSource(
             availableFromPos
         }
 
-        // Kick off chunk at readPosition plus immediate lookahead before first read returns.
+        // Kick off chunk at readPosition plus adaptive lookahead (3 on Wi-Fi, 1 on metered cellular).
         val startIdx = blockIndexFor(readPosition)
-        prefetchRange(startIdx, totalLength, LOOKAHEAD_BLOCKS)
+        prefetchRange(startIdx, totalLength, activeLookaheadBlocks)
 
         openedChunkMode = true
         transferStarted(dataSpec)
@@ -113,7 +113,7 @@ internal class GooglevideoRangedDataSource(
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val blockIdx = blockIndexFor(readPosition)
-        prefetchRange(blockIdx + 1, totalLength, LOOKAHEAD_BLOCKS)
+        prefetchRange(blockIdx + 1, totalLength, activeLookaheadBlocks)
 
         val blockData = fetchBlockBlocking(blockIdx)
         val blockStartPos = blockStart(blockIdx)
@@ -304,9 +304,21 @@ internal class GooglevideoRangedDataSource(
     companion object {
         private const val FIRST_BLOCK = 128 * 1024L
         private const val NEXT_BLOCK = 512 * 1024L
-        private const val LOOKAHEAD_BLOCKS = 2
+        private const val WIFI_LOOKAHEAD_BLOCKS = 3
+        private const val CELLULAR_LOOKAHEAD_BLOCKS = 1
         private const val DISK_CACHE_MAX_BYTES = 200L * 1024L * 1024L
         private const val DISK_CACHE_DIR = "audio_chunks"
+
+        @Volatile
+        private var appContextRef: Context? = null
+
+        private val activeLookaheadBlocks: Int
+            get() {
+                val ctx = appContextRef ?: return 2
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    ?: return 2
+                return if (cm.isActiveNetworkMetered) CELLULAR_LOOKAHEAD_BLOCKS else WIFI_LOOKAHEAD_BLOCKS
+            }
 
         private val executor: ExecutorService = Executors.newFixedThreadPool(6)
         private val diskExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -325,6 +337,7 @@ internal class GooglevideoRangedDataSource(
         }
 
         fun initDiskCache(context: Context) {
+            appContextRef = context.applicationContext
             diskCacheDir = File(context.applicationContext.cacheDir, DISK_CACHE_DIR).apply { mkdirs() }
         }
 

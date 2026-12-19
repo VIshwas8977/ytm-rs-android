@@ -191,6 +191,7 @@ data class PlayerUiState(
     val showSettings: Boolean = false,
     val updateState: AppUpdateState = AppUpdateState(),
     val showUpdatePrompt: Boolean = false,
+    val pendingPlaylistTitle: String? = null,
 )
 
 class MainViewModel(
@@ -228,6 +229,15 @@ class MainViewModel(
     private var connectingDeferred: CompletableDeferred<MediaController>? = null
     private var activeTrackList: List<TrackItem> = emptyList()
     private var suggestJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var isUiForeground: Boolean = true
+
+    fun setUiForeground(foreground: Boolean) {
+        isUiForeground = foreground
+        if (foreground) {
+            controller?.let { mc -> _positionMs.value = mc.currentPosition.coerceAtLeast(0L) }
+        }
+    }
 
     private val skipCallback: (Int) -> Unit = { delta ->
         skipInActiveList(delta)
@@ -297,6 +307,10 @@ class MainViewModel(
         PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
 
+        DownloadsStore.getPendingPlaylistTitle(application)?.let { pendingTitle ->
+            _state.update { it.copy(pendingPlaylistTitle = pendingTitle) }
+        }
+
         // Show cached Library playlists immediately (including offline / before refresh).
         val cachedPlaylists = LocalPersistence.loadCachedPlaylists(application)
         if (cachedPlaylists.isNotEmpty()) {
@@ -364,8 +378,9 @@ class MainViewModel(
             var tick = 0
             while (true) {
                 delay(350)
+                if (!isUiForeground) continue
                 val mc = controller
-                if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
+                if (mc != null && mc.isPlaying) {
                     val pos = mc.currentPosition.coerceAtLeast(0L)
                     _positionMs.value = pos
                     val dur = mc.duration
@@ -1200,7 +1215,23 @@ class MainViewModel(
     fun cancelActiveDownload() {
         DownloadsStore.cancelActiveDownload()
         DownloadsStore.clearPendingPlaylist(application)
-        _state.update { it.copy(statusNote = "Download cancelled") }
+        _state.update { it.copy(pendingPlaylistTitle = null, statusNote = "Download cancelled") }
+    }
+
+    fun resumePendingDownload() {
+        _state.update { it.copy(pendingPlaylistTitle = null) }
+        DownloadsStore.resumePendingPlaylistDownload(
+            context = application,
+            bridge = bridge,
+            settings = _state.value.settings,
+            onStatus = { msg -> _state.update { it.copy(statusNote = msg, error = null) } },
+            onError = { err -> _state.update { it.copy(error = err) } },
+        )
+    }
+
+    fun dismissPendingDownload() {
+        DownloadsStore.clearPendingPlaylist(application)
+        _state.update { it.copy(pendingPlaylistTitle = null) }
     }
 
     fun clearAllDownloads() {
@@ -1485,7 +1516,7 @@ class MainViewModel(
             return
         }
         val primaryName = track.artists
-            .split(",", "&", "â€¢", "Â·")
+            .split(",", "&", "Ã¢â‚¬Â¢", "Ã‚Â·")
             .firstOrNull { it.isNotBlank() }
             ?.trim()
             ?: return
@@ -2342,6 +2373,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.setUiForeground(true)
+    }
+
+    override fun onStop() {
+        viewModel.setUiForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -2481,7 +2522,7 @@ fun YtmScreen(
 
     state.addToPlaylistTrack?.let { track ->
         AddToPlaylistDialog(
-            headerLabel = "${track.title} â€” ${track.artists}",
+            headerLabel = "${track.title} Ã¢â‚¬â€ ${track.artists}",
             playlists = state.playlistsState.data.orEmpty(),
             isLoading = state.playlistsState.isLoading,
             onDismiss = viewModel::dismissAddToPlaylist,
@@ -2573,7 +2614,7 @@ fun YtmScreen(
             onShare = {
                 sharePlainText(
                     appContext,
-                    "${track.title} â€” ${track.artists}",
+                    "${track.title} Ã¢â‚¬â€ ${track.artists}",
                     "https://music.youtube.com/watch?v=${track.id}",
                 )
             },
@@ -3184,6 +3225,13 @@ fun YtmScreen(
                             onRemoveDownloadedPlaylist = viewModel::removeDownloadedPlaylist,
                             onRemoveDownloadedTrack = viewModel::removeDownloadedTrack,
                             onOpenDownloads = viewModel::openDownloadsInLibrary,
+                            canHandleDownloadsBack = !state.showNowPlaying &&
+                                !state.showLyricsSheet &&
+                                !state.showSettings &&
+                                state.detailStack.isEmpty(),
+                            pendingPlaylistTitle = state.pendingPlaylistTitle,
+                            onResumePendingDownload = viewModel::resumePendingDownload,
+                            onDismissPendingDownload = viewModel::dismissPendingDownload,
                         )
                     }
                 }
@@ -3322,125 +3370,6 @@ private fun AccountPill(
             }
         }
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun GoogleLoginDialog(
-    onDismiss: () -> Unit,
-    onCookiesCaptured: (String) -> Unit,
-) {
-    val captured = remember { AtomicBoolean(false) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Scaffold(
-            topBar = {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Sign in to YouTube Music",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        ) { padding ->
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                factory = { context ->
-                    clearWebViewCookies()
-                    WebView(context).apply {
-                        val cm = CookieManager.getInstance()
-                        cm.setAcceptCookie(true)
-                        cm.setAcceptThirdPartyCookies(this, true)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.userAgentString = settings.userAgentString.replace("; wv", "")
-                        webViewClient = object : WebViewClient() {
-                            private fun checkLanding(url: String?) {
-                                if (url != null && url.startsWith(YTM_HOME_URL) && !captured.get()) {
-                                    val merged = readMergedYouTubeCookies()
-                                    if (hasAuthCookie(merged) && captured.compareAndSet(false, true)) {
-                                        clearWebViewCookies()
-                                        onCookiesCaptured(merged)
-                                    }
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                checkLanding(url)
-                            }
-
-                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                super.doUpdateVisitedHistory(view, url, isReload)
-                                checkLanding(url)
-                            }
-                        }
-                        loadUrl(GOOGLE_LOGIN_URL)
-                    }
-                },
-                onRelease = { webView ->
-                    webView.stopLoading()
-                    webView.destroy()
-                }
-            )
-        }
-    }
-}
-
-private fun readMergedYouTubeCookies(): String {
-    val cm = CookieManager.getInstance()
-    cm.flush()
-    val jar = linkedMapOf<String, String>()
-    for (url in listOf(YT_HOME_URL, YTM_HOME_URL)) {
-        val raw = cm.getCookie(url) ?: continue
-        for (part in raw.split(';')) {
-            val trimmed = part.trim()
-            val eq = trimmed.indexOf('=')
-            if (eq > 0) {
-                val name = trimmed.substring(0, eq).trim()
-                val value = trimmed.substring(eq + 1).trim()
-                if (name.isNotEmpty()) {
-                    jar[name] = value
-                }
-            }
-        }
-    }
-    return jar.entries.joinToString("; ") { (k, v) -> "$k=$v" }
-}
-
-private fun hasAuthCookie(cookieHeader: String): Boolean {
-    return cookieHeader.split(';').any { part ->
-        val kv = part.trim()
-        val eq = kv.indexOf('=')
-        if (eq <= 0) return@any false
-        val name = kv.substring(0, eq).trim()
-        val value = kv.substring(eq + 1).trim()
-        (name == "SAPISID" || name == "__Secure-1PAPISID") && value.isNotEmpty()
-    }
-}
-
-private fun clearWebViewCookies() {
-    val cm = CookieManager.getInstance()
-    cm.removeAllCookies(null)
-    cm.flush()
 }
 
 @Composable

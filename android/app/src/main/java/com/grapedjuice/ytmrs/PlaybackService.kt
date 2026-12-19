@@ -297,8 +297,13 @@ class PlaybackService : MediaSessionService() {
             mainHandler.post { applyAudioSettings(exoPlayer) }
         }
         applyAudioSettings(exoPlayer)
+        PlaybackAudioFx.attach(appContext, exoPlayer.audioSessionId)
 
         exoPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                PlaybackAudioFx.attach(appContext, audioSessionId)
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
                 if (id != null && id != lastHlsRecoveredId) {
@@ -475,6 +480,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackSettingsBus.onAudioSettingsChanged = null
+        PlaybackAudioFx.release()
         prefetchExecutor.shutdownNow()
         mediaSession?.run {
             player.stop()

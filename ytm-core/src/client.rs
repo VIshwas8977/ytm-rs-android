@@ -819,23 +819,30 @@ impl YtmClient {
         thumbnail_url: Option<&str>,
     ) -> anyhow::Result<()> {
         let cover_bytes = if let Some(url) = thumbnail_url.filter(|u| !u.trim().is_empty()) {
-            let http = self.http();
-            match http
-                .get(url)
-                .timeout(std::time::Duration::from_secs(10))
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => {
-                    let ctype = resp
-                        .headers()
-                        .get(reqwest::header::CONTENT_TYPE)
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or("image/jpeg")
-                        .to_owned();
-                    resp.bytes().await.ok().map(|b| (b.to_vec(), ctype))
+            let local_path = std::path::Path::new(url);
+            if url.starts_with('/') && local_path.is_file() {
+                let bytes = std::fs::read(local_path).ok();
+                let ctype = if url.ends_with(".png") { "image/png" } else { "image/jpeg" };
+                bytes.map(|b| (b, ctype.to_owned()))
+            } else {
+                let http = self.http();
+                match http
+                    .get(url)
+                    .timeout(std::time::Duration::from_secs(10))
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status().is_success() => {
+                        let ctype = resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("image/jpeg")
+                            .to_owned();
+                        resp.bytes().await.ok().map(|b| (b.to_vec(), ctype))
+                    }
+                    _ => None,
                 }
-                _ => None,
             }
         } else {
             None

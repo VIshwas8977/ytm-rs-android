@@ -116,6 +116,10 @@ fun LibraryScreen(
     onRemoveDownloadedPlaylist: (String) -> Unit = {},
     onRemoveDownloadedTrack: (String) -> Unit = {},
     onOpenDownloads: () -> Unit = {},
+    canHandleDownloadsBack: Boolean = true,
+    pendingPlaylistTitle: String? = null,
+    onResumePendingDownload: () -> Unit = {},
+    onDismissPendingDownload: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -262,6 +266,10 @@ fun LibraryScreen(
             LibrarySubTab.DOWNLOADS -> DownloadsLibrarySection(
                 snapshot = downloadsSnapshot,
                 currentTrackId = currentTrackId,
+                canHandleBack = canHandleDownloadsBack,
+                pendingPlaylistTitle = pendingPlaylistTitle,
+                onResumePendingDownload = onResumePendingDownload,
+                onDismissPendingDownload = onDismissPendingDownload,
                 onPlayTracks = onPlayTracks,
                 onShuffleTracks = onShuffleTracks,
                 onOpenSongMenu = onOpenSongMenu,
@@ -1266,6 +1274,10 @@ private fun formatCompactCount(n: ULong): String {
 private fun DownloadsLibrarySection(
     snapshot: DownloadsSnapshot,
     currentTrackId: String?,
+    canHandleBack: Boolean = true,
+    pendingPlaylistTitle: String? = null,
+    onResumePendingDownload: () -> Unit = {},
+    onDismissPendingDownload: () -> Unit = {},
     onPlayTracks: (List<TrackItem>, Int) -> Unit,
     onShuffleTracks: (List<TrackItem>) -> Unit,
     onOpenSongMenu: (TrackItem) -> Unit,
@@ -1284,7 +1296,53 @@ private fun DownloadsLibrarySection(
         selectedPlaylistId?.let { id -> snapshot.playlists.firstOrNull { it.id == id } }
     }
 
+    // Intercept system back / swipe-back so closing a downloaded playlist or artist
+    // returns to the Downloads list instead of exiting the entire app.
+    androidx.activity.compose.BackHandler(
+        enabled = canHandleBack && (selectedPlaylist != null || selectedArtist != null)
+    ) {
+        when {
+            selectedPlaylist != null -> selectedPlaylistId = null
+            selectedArtist != null -> selectedArtistName = null
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        if (snapshot.activeJob == null && !pendingPlaylistTitle.isNullOrBlank()) {
+            Surface(
+                color = YtmPalette.SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Interrupted download",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = pendingPlaylistTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = onDismissPendingDownload) {
+                        Text("Dismiss", color = YtmPalette.TextSecondary)
+                    }
+                    FilledTonalButton(onClick = onResumePendingDownload) {
+                        Text("Resume")
+                    }
+                }
+            }
+        }
         snapshot.activeJob?.let { job ->
             Surface(
                 color = YtmPalette.SurfaceElevated,

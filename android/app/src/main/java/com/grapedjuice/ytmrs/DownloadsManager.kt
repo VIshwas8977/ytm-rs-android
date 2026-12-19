@@ -198,6 +198,12 @@ object DownloadsStore {
         return File(context.applicationContext.filesDir, PENDING_PLAYLIST_FILE).isFile
     }
 
+    fun getPendingPlaylistTitle(context: Context): String? {
+        val file = File(context.applicationContext.filesDir, PENDING_PLAYLIST_FILE)
+        if (!file.isFile) return null
+        return runCatching { JSONObject(file.readText()).optString("title").takeIf { it.isNotBlank() } }.getOrNull()
+    }
+
     fun resumePendingPlaylistDownload(
         context: Context,
         bridge: YtmBridge,
@@ -332,6 +338,8 @@ object DownloadsStore {
                     val cachedSafFolder = resolveSafFolderOnce(app, settings.downloadTreeUri, playlistFolder)
                     val safWriteLock = Any()
                     savePendingPlaylist(app, detail, distinctTracks)
+                    // Download & convert playlist cover once (WebP -> JPEG) for all tracks in this batch.
+                    val cachedCoverFile = fetchAndNormalizeCoverJpeg(app, detail.thumbnailUrl, "pl_${sanitizeId(detail.id)}")
 
                     synchronized(indexLock) {
                         publishSnapshotLocked(
@@ -393,6 +401,7 @@ object DownloadsStore {
                                             treeUriString = settings.downloadTreeUri,
                                             cachedSafFolder = cachedSafFolder,
                                             safWriteLock = safWriteLock,
+                                            sharedCoverFile = cachedCoverFile,
                                         )
                                     }
 
@@ -453,6 +462,7 @@ object DownloadsStore {
                     }
 
                     val savedIds = distinctTracks.map { it.id }.filter { it in savedSet }
+                    cachedCoverFile?.delete()
                     val failedCount = failedCounter.get()
 
                     synchronized(indexLock) {
@@ -591,6 +601,7 @@ object DownloadsStore {
         treeUriString: String?,
         cachedSafFolder: DocumentFile?,
         safWriteLock: Any? = null,
+        sharedCoverFile: File? = null,
     ): DownloadedTrackEntry {
         val audioPref = when (formatPref) {
             DownloadAudioFormat.FLAC_OR_AAC -> AudioPreferenceValue.AAC
@@ -655,14 +666,22 @@ object DownloadsStore {
             val fileBaseName = sanitizeName(track.title.ifBlank { track.id }, fallback = fallbackBase)
             val fileName = "$fileBaseName.$ext"
             runCatching {
-                val coverUrl = highResArtworkUrl(track.thumbnailUrl, 600) ?: track.thumbnailUrl
-                bridge.tagAudioFile(
-                    sourceFileForCopy.absolutePath,
-                    track.title,
-                    track.artists,
-                    track.album,
-                    coverUrl,
-                )
+                val trackCover = sharedCoverFile?.takeIf { it.isFile }
+                    ?: fetchAndNormalizeCoverJpeg(context, track.thumbnailUrl, "tr_${sanitizeId(track.id)}")
+                val isTempTrackCover = trackCover != null && trackCover !== sharedCoverFile
+                try {
+                    val coverArg = trackCover?.absolutePath
+                        ?: (highResArtworkUrl(track.thumbnailUrl, 600) ?: track.thumbnailUrl)
+                    bridge.tagAudioFile(
+                        sourceFileForCopy.absolutePath,
+                        track.title,
+                        track.artists,
+                        track.album,
+                        coverArg,
+                    )
+                } finally {
+                    if (isTempTrackCover) trackCover?.delete()
+                }
             }.onFailure { e ->
                 android.util.Log.w("ytm-rs", "Tagging skipped for ${track.id}: ${e.message}")
             }
@@ -1075,6 +1094,47 @@ object DownloadsStore {
         root.put("tracks", tracksArr)
         root.put("playlists", playlistsArr)
         File(context.filesDir, INDEX_FILE_NAME).writeText(root.toString())
+    }
+
+    /**
+     * Downloads cover artwork once and normalizes WebP/PNG/JPEG into a clean JPEG file
+     * so `lofty` embeds artwork reliably for all external Android music players.
+     */
+    private fun fetchAndNormalizeCoverJpeg(
+        context: Context,
+        rawUrl: String?,
+        cacheKey: String,
+    ): File? {
+        val url = highResArtworkUrl(rawUrl, 600) ?: rawUrl
+        if (url.isNullOrBlank()) return null
+        return runCatching {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 10000
+            conn.instanceFollowRedirects = true
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val rawBytes = conn.inputStream.use { it.readBytes() }
+                if (rawBytes.isEmpty()) return@runCatching null
+                val outFile = File(context.cacheDir, "cover_${cacheKey}.jpg")
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                if (bmp != null) {
+                    try {
+                        FileOutputStream(outFile).use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                        }
+                    } finally {
+                        bmp.recycle()
+                    }
+                    outFile.takeIf { it.isFile && it.length() > 0L }
+                } else {
+                    outFile.writeBytes(rawBytes)
+                    outFile.takeIf { it.isFile && it.length() > 0L }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
     }
 
     private fun savePendingPlaylist(

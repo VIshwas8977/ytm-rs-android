@@ -2,6 +2,15 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.20
+- **Fixed Downloads swipe-back bug:** swiping back inside a downloaded playlist or artist now returns to the **Downloads** list instead of closing the app (`BackHandler` in `LibraryScreens.kt`).
+- **Built-in Equalizer & Bass Boost** (`EqualizerSheet.kt` + `PlaybackAudioFx` bound to ExoPlayer's `audioSessionId`, accessible from **Settings → Audio & Playback**).
+- **Adaptive chunk lookahead:** 3 lookahead blocks on Wi-Fi/unmetered vs 1 on metered cellular (`GooglevideoRangedDataSource.kt`).
+- **Lifecycle-aware position polling:** pauses the 350ms position polling loop when backgrounded (`onStop`) or paused.
+- **Resume interrupted playlist banner** in **Library → Downloads** wired to `DownloadsStore.hasPendingPlaylistDownload` / `resumePendingPlaylistDownload`.
+- **Single-fetch WebP→JPEG cover normalization** for playlist `lofty` metadata tagging.
+- **Extracted `LoginDialog.kt`** from `MainActivity.kt` and switched Rust release profile to `opt-level = "s"` (already `strip = true`).
+
 ## v0.4.2-android.19
 - **R8-minified, resource-shrunk release APK** (`isMinifyEnabled = true`, `isShrinkResources = true`) with full UniFFI/JNA/Media3/OkHttp/Coil ProGuard rules (keeps existing OTA signing key for seamless upgrades).
 - **200 MB on-disk LRU audio chunk cache** (`cacheDir/audio_chunks`) + **superseded prefetch cancellation** when skipping tracks rapidly.
