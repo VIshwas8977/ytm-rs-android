@@ -2,6 +2,10 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.21
+- **Auto-queue similar songs in Up Next:** playing a single song (e.g. from Search results or live search suggestions) now starts playback immediately and automatically fetches similar YouTube Music Radio songs via `bridge.startMix(track.id, null)` to populate **Up Next**.
+- **Dismissable notification permission banner:** added a persisted `X` dismiss button on the `"Allow notifications for lock-screen & background controls"` banner.
+
 ## v0.4.2-android.20
 - **Fixed Downloads swipe-back bug:** swiping back inside a downloaded playlist or artist now returns to the **Downloads** list instead of closing the app (`BackHandler` in `LibraryScreens.kt`).
 - **Built-in Equalizer & Bass Boost** (`EqualizerSheet.kt` + `PlaybackAudioFx` bound to ExoPlayer's `audioSessionId`, accessible from **Settings → Audio & Playback**).

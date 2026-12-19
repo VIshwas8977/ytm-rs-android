@@ -151,6 +151,7 @@ data class PlayerUiState(
     val showLoginWebView: Boolean = false,
     val showAccountDialog: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
+    val notificationBannerDismissed: Boolean = false,
     val currentTab: AppTab = AppTab.HOME,
     val showNowPlaying: Boolean = false,
     val libraryTab: LibrarySubTab = LibrarySubTab.PLAYLISTS,
@@ -229,6 +230,7 @@ class MainViewModel(
     private var connectingDeferred: CompletableDeferred<MediaController>? = null
     private var activeTrackList: List<TrackItem> = emptyList()
     private var suggestJob: kotlinx.coroutines.Job? = null
+    private var autoRadioJob: kotlinx.coroutines.Job? = null
     @Volatile
     private var isUiForeground: Boolean = true
 
@@ -306,6 +308,13 @@ class MainViewModel(
         DownloadsStore.ensureLoaded(application)
         PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
+
+        val bannerDismissed = application
+            .getSharedPreferences("ytm_rs_prefs", Context.MODE_PRIVATE)
+            .getBoolean("notif_banner_dismissed", false)
+        if (bannerDismissed) {
+            _state.update { it.copy(notificationBannerDismissed = true) }
+        }
 
         DownloadsStore.getPendingPlaylistTitle(application)?.let { pendingTitle ->
             _state.update { it.copy(pendingPlaylistTitle = pendingTitle) }
@@ -1904,6 +1913,7 @@ class MainViewModel(
 
     fun playTrackList(tracks: List<TrackItem>, index: Int, shuffled: Boolean = false) {
         if (tracks.isEmpty()) return
+        autoRadioJob?.cancel()
         activeTrackList = tracks
         val safeIdx = if (shuffled) tracks.indices.random() else index.coerceIn(0, tracks.lastIndex)
         val targetTrack = tracks[safeIdx]
@@ -2228,7 +2238,17 @@ class MainViewModel(
         }
     }
 
+    fun dismissNotificationBanner() {
+        application
+            .getSharedPreferences("ytm_rs_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("notif_banner_dismissed", true)
+            .apply()
+        _state.update { it.copy(notificationBannerDismissed = true) }
+    }
+
     fun playTrack(track: TrackItem, keepActiveList: Boolean = false) {
+        autoRadioJob?.cancel()
         if (!keepActiveList) {
             val results = _state.value.results
             if (results.any { it.id == track.id }) {
@@ -2265,6 +2285,27 @@ class MainViewModel(
                         error = friendlyErrorMessage(e.message ?: e.javaClass.simpleName),
                         statusNote = null,
                     )
+                }
+                return@launch
+            }
+
+            // Populate "Up Next" automatically with similar songs (YTM Radio) when playing a single track.
+            autoRadioJob = viewModelScope.launch {
+                val similar = runCatching {
+                    withContext(Dispatchers.IO) {
+                        bridge.startMix(track.id, null)
+                            .filter { it.id.isNotBlank() && it.id != track.id }
+                            .distinctBy { it.id }
+                    }
+                }.getOrNull() ?: return@launch
+                if (similar.isEmpty()) return@launch
+                withContext(Dispatchers.Main) {
+                    val mc = controller ?: return@withContext
+                    // Only append if the same single track is still the sole item in queue.
+                    if (mc.currentMediaItem?.mediaId == track.id && mc.mediaItemCount == 1) {
+                        activeTrackList = listOf(track) + similar
+                        mc.addMediaItems(similar.map(TrackMediaMapper::buildQueuedMediaItem))
+                    }
                 }
             }
         }
@@ -2865,7 +2906,7 @@ fun YtmScreen(
                     )
                 }
 
-                if (!state.notificationPermissionGranted) {
+                if (!state.notificationPermissionGranted && !state.notificationBannerDismissed) {
                     Surface(
                         color = YtmPalette.GlassChip,
                         shape = RoundedCornerShape(10.dp),
@@ -2874,9 +2915,9 @@ fun YtmScreen(
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.NotificationsOff,
@@ -2892,6 +2933,17 @@ fun YtmScreen(
                             )
                             TextButton(onClick = onRequestNotifications) {
                                 Text("Allow")
+                            }
+                            IconButton(
+                                onClick = viewModel::dismissNotificationBanner,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss notification banner",
+                                    tint = YtmPalette.TextSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
