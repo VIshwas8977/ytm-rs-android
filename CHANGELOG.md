@@ -2,6 +2,14 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.24
+- **Persisted sorting across Library & Downloads:**
+  - **Library → Playlists:** sort by `Date added / Default`, `Title (A–Z)`, `Title (Z–A)`, `Most tracks`, or `Fewest tracks`.
+  - **Library → Albums:** sort by `Date added / Default`, `Title (A–Z)`, `Title (Z–A)`, `Artist (A–Z)`, `Year (Newest)`, or `Year (Oldest)`.
+  - **Library → Artists:** sort by `Date added / Default`, `Title (A–Z)`, or `Title (Z–A)`.
+  - **Library → Liked & Playlist/Album detail pages:** sort by `Date added (Newest)`, `Date added (Oldest)`, `Title (A–Z)`, `Title (Z–A)`, `Artist (A–Z)`, `Duration (Shortest)`, or `Duration (Longest)` — playback follows the sorted order.
+  - **Library → Downloads:** sort `Artists` (`Default`, `A–Z`, `Z–A`, `Most/Fewest tracks`), `Playlists` (`Newest/Oldest`, `A–Z`, `Z–A`, `Most/Fewest tracks`), `Songs` (`Newest/Oldest`, `A–Z`, `Z–A`, `Artist`, `Shortest/Longest duration`), and downloaded artist/playlist detail pages.
+
 ## v0.4.2-android.23
 - **Real Add Album / Playlist to Library button (replaces broken heart button):**
   - Replaced the ambiguous top-bar heart icon on album/playlist pages with a `LibraryAdd` / `LibraryAddCheck` icon and added a prominent **"Add album to library"** / **"Add playlist to library"** pill button (switching to **"Album in library"** / **"Playlist in library"** when saved) for saving entire albums and community playlists directly to your YouTube Music account (not creating a new playlist).

@@ -1,5 +1,6 @@
 package com.grapedjuice.ytmrs
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -45,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +74,203 @@ enum class LibrarySubTab(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     DOWNLOADS("Downloads"),
+}
+
+enum class LibraryCardSortOption(val label: String, val shortLabel: String) {
+    DEFAULT("Date added / Default", "Default"),
+    TITLE_ASC("Title (A–Z)", "A–Z"),
+    TITLE_DESC("Title (Z–A)", "Z–A"),
+    TRACK_COUNT_DESC("Most tracks", "Most tracks"),
+    TRACK_COUNT_ASC("Fewest tracks", "Fewest tracks"),
+    ARTIST_ASC("Artist (A–Z)", "Artist"),
+    YEAR_DESC("Year (Newest)", "Newest"),
+    YEAR_ASC("Year (Oldest)", "Oldest"),
+}
+
+enum class TrackSortOption(val label: String, val shortLabel: String) {
+    DEFAULT("Date added (Newest)", "Date added"),
+    REVERSE("Date added (Oldest)", "Oldest"),
+    TITLE_ASC("Title (A–Z)", "A–Z"),
+    TITLE_DESC("Title (Z–A)", "Z–A"),
+    ARTIST_ASC("Artist (A–Z)", "Artist"),
+    DURATION_ASC("Duration (Shortest)", "Shortest"),
+    DURATION_DESC("Duration (Longest)", "Longest"),
+}
+
+private enum class DownloadArtistSortOption(val label: String, val shortLabel: String) {
+    DEFAULT("Default", "Default"),
+    TITLE_ASC("Name (A–Z)", "A–Z"),
+    TITLE_DESC("Name (Z–A)", "Z–A"),
+    TRACK_COUNT_DESC("Most tracks", "Most tracks"),
+    TRACK_COUNT_ASC("Fewest tracks", "Fewest tracks"),
+}
+
+private enum class DownloadPlaylistSortOption(val label: String, val shortLabel: String) {
+    NEWEST("Date added (Newest)", "Newest"),
+    OLDEST("Date added (Oldest)", "Oldest"),
+    TITLE_ASC("Title (A–Z)", "A–Z"),
+    TITLE_DESC("Title (Z–A)", "Z–A"),
+    TRACK_COUNT_DESC("Most tracks", "Most tracks"),
+    TRACK_COUNT_ASC("Fewest tracks", "Fewest tracks"),
+}
+
+private object LibrarySortPrefs {
+    private const val PREFS = "ytm_library_sort"
+
+    fun load(context: Context, key: String, fallback: String): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, fallback) ?: fallback
+
+    fun save(context: Context, key: String, value: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, value).apply()
+    }
+}
+
+private val TRACK_COUNT_REGEX = Regex("(\\d[\\d,]*)\\s+(?:tracks?|songs?|videos?|episodes?)", RegexOption.IGNORE_CASE)
+private val ALBUM_YEAR_REGEX = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+
+private fun parseCardTrackCount(subtitle: String): Int? =
+    TRACK_COUNT_REGEX.find(subtitle)?.groupValues?.getOrNull(1)?.replace(",", "")?.toIntOrNull()
+
+private fun parseCardYear(subtitle: String): Int? =
+    ALBUM_YEAR_REGEX.find(subtitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+private fun sortCards(items: List<CardItem>, option: LibraryCardSortOption): List<CardItem> = when (option) {
+    LibraryCardSortOption.DEFAULT -> items
+    LibraryCardSortOption.TITLE_ASC -> items.sortedBy { it.title.lowercase() }
+    LibraryCardSortOption.TITLE_DESC -> items.sortedByDescending { it.title.lowercase() }
+    LibraryCardSortOption.TRACK_COUNT_DESC -> items.sortedWith(
+        compareByDescending<CardItem> { parseCardTrackCount(it.subtitle) ?: -1 }
+            .thenBy { it.title.lowercase() }
+    )
+    LibraryCardSortOption.TRACK_COUNT_ASC -> items.sortedWith(
+        compareBy<CardItem> { parseCardTrackCount(it.subtitle) ?: Int.MAX_VALUE }
+            .thenBy { it.title.lowercase() }
+    )
+    LibraryCardSortOption.ARTIST_ASC -> items.sortedWith(
+        compareBy<CardItem> { it.subtitle.lowercase() }.thenBy { it.title.lowercase() }
+    )
+    LibraryCardSortOption.YEAR_DESC -> items.sortedWith(
+        compareByDescending<CardItem> { parseCardYear(it.subtitle) ?: -1 }
+            .thenBy { it.title.lowercase() }
+    )
+    LibraryCardSortOption.YEAR_ASC -> items.sortedWith(
+        compareBy<CardItem> { parseCardYear(it.subtitle) ?: Int.MAX_VALUE }
+            .thenBy { it.title.lowercase() }
+    )
+}
+
+private fun sortCollectionTracks(
+    items: List<CollectionTrackItem>,
+    option: TrackSortOption,
+): List<CollectionTrackItem> = when (option) {
+    TrackSortOption.DEFAULT -> items
+    TrackSortOption.REVERSE -> items.asReversed()
+    TrackSortOption.TITLE_ASC -> items.sortedBy { it.track.title.lowercase() }
+    TrackSortOption.TITLE_DESC -> items.sortedByDescending { it.track.title.lowercase() }
+    TrackSortOption.ARTIST_ASC -> items.sortedWith(
+        compareBy<CollectionTrackItem> { it.track.artists.lowercase() }
+            .thenBy { it.track.title.lowercase() }
+    )
+    TrackSortOption.DURATION_ASC -> items.sortedWith(
+        compareBy<CollectionTrackItem> { it.track.durationSecs?.toLong() ?: Long.MAX_VALUE }
+            .thenBy { it.track.title.lowercase() }
+    )
+    TrackSortOption.DURATION_DESC -> items.sortedWith(
+        compareByDescending<CollectionTrackItem> { it.track.durationSecs?.toLong() ?: -1L }
+            .thenBy { it.track.title.lowercase() }
+    )
+}
+
+private fun sortDownloadedTracks(
+    items: List<DownloadedTrackEntry>,
+    option: TrackSortOption,
+): List<DownloadedTrackEntry> = when (option) {
+    TrackSortOption.DEFAULT -> items.sortedByDescending { it.downloadedAtMs }
+    TrackSortOption.REVERSE -> items.sortedBy { it.downloadedAtMs }
+    TrackSortOption.TITLE_ASC -> items.sortedBy { it.track.title.lowercase() }
+    TrackSortOption.TITLE_DESC -> items.sortedByDescending { it.track.title.lowercase() }
+    TrackSortOption.ARTIST_ASC -> items.sortedWith(
+        compareBy<DownloadedTrackEntry> { it.track.artists.lowercase() }
+            .thenBy { it.track.title.lowercase() }
+    )
+    TrackSortOption.DURATION_ASC -> items.sortedWith(
+        compareBy<DownloadedTrackEntry> { it.track.durationSecs?.toLong() ?: Long.MAX_VALUE }
+            .thenBy { it.track.title.lowercase() }
+    )
+    TrackSortOption.DURATION_DESC -> items.sortedWith(
+        compareByDescending<DownloadedTrackEntry> { it.track.durationSecs?.toLong() ?: -1L }
+            .thenBy { it.track.title.lowercase() }
+    )
+}
+
+@Composable
+private fun <T> SortMenuChip(
+    selectedLabel: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Surface(
+            onClick = { expanded = true },
+            color = YtmPalette.GlassChip,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, YtmPalette.GlassChipBorder),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = "Sort",
+                    tint = YtmPalette.TextPrimary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = YtmPalette.TextPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = YtmPalette.SurfaceElevated,
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = label,
+                            color = if (isSelected) Color.White else YtmPalette.TextPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = YtmPalette.RedAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelect(value)
+                    },
+                )
+            }
+        }
+    }
 }
 
 enum class DownloadsFilterTab(val label: String) {
@@ -179,6 +380,24 @@ fun LibraryScreen(
             return@Column
         }
 
+        val context = LocalContext.current
+        var playlistSort by remember {
+            val saved = LibrarySortPrefs.load(context, "playlists_sort", LibraryCardSortOption.DEFAULT.name)
+            mutableStateOf(LibraryCardSortOption.entries.firstOrNull { it.name == saved } ?: LibraryCardSortOption.DEFAULT)
+        }
+        var albumSort by remember {
+            val saved = LibrarySortPrefs.load(context, "albums_sort", LibraryCardSortOption.DEFAULT.name)
+            mutableStateOf(LibraryCardSortOption.entries.firstOrNull { it.name == saved } ?: LibraryCardSortOption.DEFAULT)
+        }
+        var artistSort by remember {
+            val saved = LibrarySortPrefs.load(context, "artists_sort", LibraryCardSortOption.DEFAULT.name)
+            mutableStateOf(LibraryCardSortOption.entries.firstOrNull { it.name == saved } ?: LibraryCardSortOption.DEFAULT)
+        }
+        var likedSort by remember {
+            val saved = LibrarySortPrefs.load(context, "liked_sort", TrackSortOption.DEFAULT.name)
+            mutableStateOf(TrackSortOption.entries.firstOrNull { it.name == saved } ?: TrackSortOption.DEFAULT)
+        }
+
         if (selectedSubTab != LibrarySubTab.DOWNLOADS) {
             Row(
                 modifier = Modifier
@@ -187,32 +406,95 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
-                    Surface(
-                        onClick = onCreatePlaylistClick,
-                        color = YtmPalette.GlassChip,
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selectedSubTab == LibrarySubTab.PLAYLISTS) {
+                        Surface(
+                            onClick = onCreatePlaylistClick,
+                            color = YtmPalette.GlassChip,
+                            shape = RoundedCornerShape(16.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                tint = YtmPalette.TextPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "New playlist",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = YtmPalette.TextPrimary,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = YtmPalette.TextPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "New playlist",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = YtmPalette.TextPrimary,
+                                )
+                            }
                         }
                     }
-                } else {
-                    Spacer(Modifier.width(1.dp))
+                    when (selectedSubTab) {
+                        LibrarySubTab.PLAYLISTS -> SortMenuChip(
+                            selectedLabel = playlistSort.shortLabel,
+                            options = listOf(
+                                LibraryCardSortOption.DEFAULT to LibraryCardSortOption.DEFAULT.label,
+                                LibraryCardSortOption.TITLE_ASC to LibraryCardSortOption.TITLE_ASC.label,
+                                LibraryCardSortOption.TITLE_DESC to LibraryCardSortOption.TITLE_DESC.label,
+                                LibraryCardSortOption.TRACK_COUNT_DESC to LibraryCardSortOption.TRACK_COUNT_DESC.label,
+                                LibraryCardSortOption.TRACK_COUNT_ASC to LibraryCardSortOption.TRACK_COUNT_ASC.label,
+                            ),
+                            selected = playlistSort,
+                            onSelect = {
+                                playlistSort = it
+                                LibrarySortPrefs.save(context, "playlists_sort", it.name)
+                            },
+                        )
+
+                        LibrarySubTab.LIKED -> SortMenuChip(
+                            selectedLabel = likedSort.shortLabel,
+                            options = TrackSortOption.entries.map { it to it.label },
+                            selected = likedSort,
+                            onSelect = {
+                                likedSort = it
+                                LibrarySortPrefs.save(context, "liked_sort", it.name)
+                            },
+                        )
+
+                        LibrarySubTab.ALBUMS -> SortMenuChip(
+                            selectedLabel = albumSort.shortLabel,
+                            options = listOf(
+                                LibraryCardSortOption.DEFAULT to LibraryCardSortOption.DEFAULT.label,
+                                LibraryCardSortOption.TITLE_ASC to LibraryCardSortOption.TITLE_ASC.label,
+                                LibraryCardSortOption.TITLE_DESC to LibraryCardSortOption.TITLE_DESC.label,
+                                LibraryCardSortOption.ARTIST_ASC to LibraryCardSortOption.ARTIST_ASC.label,
+                                LibraryCardSortOption.YEAR_DESC to LibraryCardSortOption.YEAR_DESC.label,
+                                LibraryCardSortOption.YEAR_ASC to LibraryCardSortOption.YEAR_ASC.label,
+                            ),
+                            selected = albumSort,
+                            onSelect = {
+                                albumSort = it
+                                LibrarySortPrefs.save(context, "albums_sort", it.name)
+                            },
+                        )
+
+                        LibrarySubTab.ARTISTS -> SortMenuChip(
+                            selectedLabel = artistSort.shortLabel,
+                            options = listOf(
+                                LibraryCardSortOption.DEFAULT to LibraryCardSortOption.DEFAULT.label,
+                                LibraryCardSortOption.TITLE_ASC to LibraryCardSortOption.TITLE_ASC.label,
+                                LibraryCardSortOption.TITLE_DESC to LibraryCardSortOption.TITLE_DESC.label,
+                            ),
+                            selected = artistSort,
+                            onSelect = {
+                                artistSort = it
+                                LibrarySortPrefs.save(context, "artists_sort", it.name)
+                            },
+                        )
+
+                        LibrarySubTab.DOWNLOADS -> Unit
+                    }
                 }
                 IconButton(onClick = onRefreshCurrentTab, modifier = Modifier.size(36.dp)) {
                     Icon(
@@ -228,6 +510,7 @@ fun LibraryScreen(
         when (selectedSubTab) {
             LibrarySubTab.PLAYLISTS -> LibraryCardListSection(
                 state = playlistsState,
+                sortOption = playlistSort,
                 emptyMessage = "No playlists in your library yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
@@ -236,6 +519,7 @@ fun LibraryScreen(
 
             LibrarySubTab.LIKED -> LikedSongsSection(
                 state = likedState,
+                sortOption = likedSort,
                 currentTrackId = currentTrackId,
                 isLoadingMore = isLoadingMoreLiked,
                 onRetry = onRefreshCurrentTab,
@@ -252,6 +536,7 @@ fun LibraryScreen(
 
             LibrarySubTab.ALBUMS -> LibraryCardListSection(
                 state = albumsState,
+                sortOption = albumSort,
                 emptyMessage = "No saved albums yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
@@ -260,6 +545,7 @@ fun LibraryScreen(
 
             LibrarySubTab.ARTISTS -> LibraryCardListSection(
                 state = artistsState,
+                sortOption = artistSort,
                 emptyMessage = "No subscribed artists yet.",
                 onRetry = onRefreshCurrentTab,
                 onCardClick = onOpenCard,
@@ -287,6 +573,7 @@ fun LibraryScreen(
 @Composable
 private fun LibraryCardListSection(
     state: LibrarySectionState<List<CardItem>>,
+    sortOption: LibraryCardSortOption = LibraryCardSortOption.DEFAULT,
     emptyMessage: String,
     onRetry: () -> Unit,
     onCardClick: (CardItem) -> Unit,
@@ -314,12 +601,15 @@ private fun LibraryCardListSection(
         }
 
         else -> {
+            val sortedItems = remember(state.data, sortOption) {
+                sortCards(state.data, sortOption)
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(state.data, key = { "${it.kind}_${it.id}_${it.title}" }) { card ->
+                items(sortedItems, key = { "${it.kind}_${it.id}_${it.title}" }) { card ->
                     CardListRow(card = card, onClick = { onCardClick(card) })
                 }
             }
@@ -330,6 +620,7 @@ private fun LibraryCardListSection(
 @Composable
 private fun LikedSongsSection(
     state: LibrarySectionState<CollectionDetailInfo>,
+    sortOption: TrackSortOption = TrackSortOption.DEFAULT,
     currentTrackId: String?,
     isLoadingMore: Boolean,
     onRetry: () -> Unit,
@@ -366,7 +657,10 @@ private fun LikedSongsSection(
         }
 
         else -> {
-            val allTracks = remember(detail.tracks) { detail.tracks.map { it.track } }
+            val sortedEntries = remember(detail.tracks, sortOption) {
+                sortCollectionTracks(detail.tracks, sortOption)
+            }
+            val allTracks = remember(sortedEntries) { sortedEntries.map { it.track } }
             val listState = rememberLazyListState()
             InfiniteScrollEffect(
                 listState = listState,
@@ -388,7 +682,7 @@ private fun LikedSongsSection(
                     )
                 }
                 itemsIndexed(
-                    detail.tracks,
+                    sortedEntries,
                     key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
                 ) { idx, item ->
                     LibraryTrackRow(
@@ -436,9 +730,14 @@ fun CollectionDetailScreen(
     onCloseFindBar: () -> Unit,
     onOpenPlaylistMenu: () -> Unit,
 ) {
-    val visibleEntries = remember(detail.tracks, showFindBar, findQuery) {
+    val context = LocalContext.current
+    var trackSort by remember(detail.id) {
+        val saved = LibrarySortPrefs.load(context, "collection_sort_${if (detail.isAlbum) "album" else "playlist"}", TrackSortOption.DEFAULT.name)
+        mutableStateOf(TrackSortOption.entries.firstOrNull { it.name == saved } ?: TrackSortOption.DEFAULT)
+    }
+    val visibleEntries = remember(detail.tracks, showFindBar, findQuery, trackSort) {
         val q = findQuery.trim()
-        if (!showFindBar || q.isEmpty()) {
+        val filtered = if (!showFindBar || q.isEmpty()) {
             detail.tracks
         } else {
             detail.tracks.filter { item ->
@@ -447,6 +746,7 @@ fun CollectionDetailScreen(
                     (item.track.album?.contains(q, ignoreCase = true) == true)
             }
         }
+        sortCollectionTracks(filtered, trackSort)
     }
     val tracks = remember(visibleEntries) { visibleEntries.map { it.track } }
     val canSaveToLibrary = !detail.owned && (detail.saveId != null || !detail.isAlbum)
@@ -676,6 +976,27 @@ fun CollectionDetailScreen(
                             )
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${tracks.size} track${if (tracks.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = YtmPalette.TextSecondary,
+                    )
+                    SortMenuChip(
+                        selectedLabel = trackSort.shortLabel,
+                        options = TrackSortOption.entries.map { it to it.label },
+                        selected = trackSort,
+                        onSelect = {
+                            trackSort = it
+                            LibrarySortPrefs.save(context, "collection_sort_${if (detail.isAlbum) "album" else "playlist"}", it.name)
+                        },
+                    )
                 }
             }
 
@@ -1353,9 +1674,22 @@ private fun DownloadsLibrarySection(
     onRemovePlaylist: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     var filterTab by remember { mutableStateOf(DownloadsFilterTab.ARTISTS) }
     var selectedArtistName by remember { mutableStateOf<String?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var artistSort by remember {
+        val saved = LibrarySortPrefs.load(context, "dl_artists_sort", DownloadArtistSortOption.DEFAULT.name)
+        mutableStateOf(DownloadArtistSortOption.entries.firstOrNull { it.name == saved } ?: DownloadArtistSortOption.DEFAULT)
+    }
+    var playlistSort by remember {
+        val saved = LibrarySortPrefs.load(context, "dl_playlists_sort", DownloadPlaylistSortOption.NEWEST.name)
+        mutableStateOf(DownloadPlaylistSortOption.entries.firstOrNull { it.name == saved } ?: DownloadPlaylistSortOption.NEWEST)
+    }
+    var songSort by remember {
+        val saved = LibrarySortPrefs.load(context, "dl_songs_sort", TrackSortOption.DEFAULT.name)
+        mutableStateOf(TrackSortOption.entries.firstOrNull { it.name == saved } ?: TrackSortOption.DEFAULT)
+    }
 
     val selectedArtist = remember(snapshot.artists, selectedArtistName) {
         selectedArtistName?.let { name -> snapshot.artists.firstOrNull { it.artistName == name } }
@@ -1467,7 +1801,10 @@ private fun DownloadsLibrarySection(
         }
 
         if (selectedArtist != null) {
-            val artistTracks = remember(selectedArtist) { selectedArtist.tracks.map { it.track } }
+            val sortedEntries = remember(selectedArtist, songSort) {
+                sortDownloadedTracks(selectedArtist.tracks, songSort)
+            }
+            val artistTracks = remember(sortedEntries) { sortedEntries.map { it.track } }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1496,6 +1833,16 @@ private fun DownloadsLibrarySection(
                         color = YtmPalette.TextSecondary,
                     )
                 }
+                SortMenuChip(
+                    selectedLabel = songSort.shortLabel,
+                    options = TrackSortOption.entries.map { it to it.label },
+                    selected = songSort,
+                    onSelect = {
+                        songSort = it
+                        LibrarySortPrefs.save(context, "dl_songs_sort", it.name)
+                    },
+                    modifier = Modifier.padding(end = 6.dp),
+                )
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -1509,7 +1856,7 @@ private fun DownloadsLibrarySection(
                         onShuffle = { onShuffleTracks(artistTracks) },
                     )
                 }
-                itemsIndexed(selectedArtist.tracks, key = { _, e -> e.track.id }) { idx, entry ->
+                itemsIndexed(sortedEntries, key = { _, e -> e.track.id }) { idx, entry ->
                     DownloadedSongRow(
                         entry = entry,
                         active = currentTrackId == entry.track.id,
@@ -1522,9 +1869,10 @@ private fun DownloadsLibrarySection(
         }
 
         if (selectedPlaylist != null) {
-            val entries = remember(selectedPlaylist, snapshot.tracks) {
+            val entries = remember(selectedPlaylist, snapshot.tracks, songSort) {
                 val byId = snapshot.tracks.associateBy { it.track.id }
-                selectedPlaylist.trackIds.mapNotNull { byId[it] }
+                val raw = selectedPlaylist.trackIds.mapNotNull { byId[it] }
+                sortDownloadedTracks(raw, songSort)
             }
             val playlistTracks = remember(entries) { entries.map { it.track } }
             Row(
@@ -1557,6 +1905,15 @@ private fun DownloadsLibrarySection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                SortMenuChip(
+                    selectedLabel = songSort.shortLabel,
+                    options = TrackSortOption.entries.map { it to it.label },
+                    selected = songSort,
+                    onSelect = {
+                        songSort = it
+                        LibrarySortPrefs.save(context, "dl_songs_sort", it.name)
+                    },
+                )
                 IconButton(
                     onClick = {
                         onRemovePlaylist(selectedPlaylist.id)
@@ -1594,7 +1951,7 @@ private fun DownloadsLibrarySection(
             return@Column
         }
 
-        // Top Downloads sub-filter row (Artists / Playlists / Songs) + storage info
+        // Top Downloads sub-filter row (Artists / Playlists / Songs) + storage info + Sort chip
         val sizeMb = remember(snapshot.totalSizeBytes) {
             String.format("%.1f MB", snapshot.totalSizeBytes / (1024f * 1024f))
         }
@@ -1619,6 +1976,46 @@ private fun DownloadsLibrarySection(
                 style = MaterialTheme.typography.labelMedium,
                 color = YtmPalette.TextSecondary,
             )
+        }
+        if (snapshot.tracks.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                when (filterTab) {
+                    DownloadsFilterTab.ARTISTS -> SortMenuChip(
+                        selectedLabel = artistSort.shortLabel,
+                        options = DownloadArtistSortOption.entries.map { it to it.label },
+                        selected = artistSort,
+                        onSelect = {
+                            artistSort = it
+                            LibrarySortPrefs.save(context, "dl_artists_sort", it.name)
+                        },
+                    )
+
+                    DownloadsFilterTab.PLAYLISTS -> SortMenuChip(
+                        selectedLabel = playlistSort.shortLabel,
+                        options = DownloadPlaylistSortOption.entries.map { it to it.label },
+                        selected = playlistSort,
+                        onSelect = {
+                            playlistSort = it
+                            LibrarySortPrefs.save(context, "dl_playlists_sort", it.name)
+                        },
+                    )
+
+                    DownloadsFilterTab.SONGS -> SortMenuChip(
+                        selectedLabel = songSort.shortLabel,
+                        options = TrackSortOption.entries.map { it to it.label },
+                        selected = songSort,
+                        onSelect = {
+                            songSort = it
+                            LibrarySortPrefs.save(context, "dl_songs_sort", it.name)
+                        },
+                    )
+                }
+            }
         }
 
         if (snapshot.tracks.isEmpty()) {
@@ -1657,12 +2054,27 @@ private fun DownloadsLibrarySection(
 
         when (filterTab) {
             DownloadsFilterTab.ARTISTS -> {
+                val sortedArtists = remember(snapshot.artists, artistSort) {
+                    when (artistSort) {
+                        DownloadArtistSortOption.DEFAULT -> snapshot.artists
+                        DownloadArtistSortOption.TITLE_ASC -> snapshot.artists.sortedBy { it.artistName.lowercase() }
+                        DownloadArtistSortOption.TITLE_DESC -> snapshot.artists.sortedByDescending { it.artistName.lowercase() }
+                        DownloadArtistSortOption.TRACK_COUNT_DESC -> snapshot.artists.sortedWith(
+                            compareByDescending<DownloadedArtistGroup> { it.tracks.size }
+                                .thenBy { it.artistName.lowercase() }
+                        )
+                        DownloadArtistSortOption.TRACK_COUNT_ASC -> snapshot.artists.sortedWith(
+                            compareBy<DownloadedArtistGroup> { it.tracks.size }
+                                .thenBy { it.artistName.lowercase() }
+                        )
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(snapshot.artists, key = { it.artistName }) { group ->
+                    items(sortedArtists, key = { it.artistName }) { group ->
                         val groupMb = String.format("%.1f MB", group.totalSizeBytes / (1024f * 1024f))
                         Row(
                             modifier = Modifier
@@ -1746,12 +2158,28 @@ private fun DownloadsLibrarySection(
                         )
                     }
                 } else {
+                    val sortedPlaylists = remember(snapshot.playlists, playlistSort) {
+                        when (playlistSort) {
+                            DownloadPlaylistSortOption.NEWEST -> snapshot.playlists.sortedByDescending { it.downloadedAtMs }
+                            DownloadPlaylistSortOption.OLDEST -> snapshot.playlists.sortedBy { it.downloadedAtMs }
+                            DownloadPlaylistSortOption.TITLE_ASC -> snapshot.playlists.sortedBy { it.title.lowercase() }
+                            DownloadPlaylistSortOption.TITLE_DESC -> snapshot.playlists.sortedByDescending { it.title.lowercase() }
+                            DownloadPlaylistSortOption.TRACK_COUNT_DESC -> snapshot.playlists.sortedWith(
+                                compareByDescending<DownloadedPlaylistEntry> { it.trackIds.size }
+                                    .thenBy { it.title.lowercase() }
+                            )
+                            DownloadPlaylistSortOption.TRACK_COUNT_ASC -> snapshot.playlists.sortedWith(
+                                compareBy<DownloadedPlaylistEntry> { it.trackIds.size }
+                                    .thenBy { it.title.lowercase() }
+                            )
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(snapshot.playlists, key = { it.id }) { pl ->
+                        items(sortedPlaylists, key = { it.id }) { pl ->
                             val byId = remember(snapshot.tracks) { snapshot.tracks.associateBy { it.track.id } }
                             val tracks = remember(pl, byId) { pl.trackIds.mapNotNull { byId[it]?.track } }
                             Row(
@@ -1805,7 +2233,10 @@ private fun DownloadsLibrarySection(
             }
 
             DownloadsFilterTab.SONGS -> {
-                val allTracks = remember(snapshot.tracks) { snapshot.tracks.map { it.track } }
+                val sortedSongs = remember(snapshot.tracks, songSort) {
+                    sortDownloadedTracks(snapshot.tracks, songSort)
+                }
+                val allTracks = remember(sortedSongs) { sortedSongs.map { it.track } }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -1818,7 +2249,7 @@ private fun DownloadsLibrarySection(
                             onShuffle = { onShuffleTracks(allTracks) },
                         )
                     }
-                    itemsIndexed(snapshot.tracks, key = { _, e -> e.track.id }) { idx, entry ->
+                    itemsIndexed(sortedSongs, key = { _, e -> e.track.id }) { idx, entry ->
                         DownloadedSongRow(
                             entry = entry,
                             active = currentTrackId == entry.track.id,
