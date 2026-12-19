@@ -4,15 +4,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,8 +31,9 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -32,14 +41,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,18 +103,31 @@ fun JamBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF101316),
+        containerColor = Color(0xFF0E1115),
         contentColor = YtmPalette.TextPrimary,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
+            )
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Compact polished header
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -111,7 +136,7 @@ fun JamBottomSheet(
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(
-                            if (state.isActive) YtmPalette.RedAccent.copy(alpha = 0.22f) else YtmPalette.GlassChip
+                            if (state.isActive) YtmPalette.RedAccent.copy(alpha = 0.18f) else YtmPalette.GlassChip
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -119,19 +144,33 @@ fun JamBottomSheet(
                         imageVector = Icons.Default.Group,
                         contentDescription = null,
                         tint = if (state.isActive) YtmPalette.RedAccent else Color.White,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (state.isActive) "Jam room · ${state.code.orEmpty()}" else "Listen together (Jam)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (state.isActive) "Jam · ${state.code.orEmpty()}" else "Listen together",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        if (state.status == JamConnectionStatus.CONNECTED) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF4ADE80))
+                            )
+                        }
+                    }
                     val subtitle = when (state.status) {
-                        JamConnectionStatus.IDLE -> "Real-time sync + ephemeral encrypted chat."
+                        JamConnectionStatus.IDLE -> "Sync songs & chat privately with friends."
                         JamConnectionStatus.CONNECTING -> "Connecting…"
-                        JamConnectionStatus.RECONNECTING -> "Connection lost, reconnecting…"
+                        JamConnectionStatus.RECONNECTING -> "Reconnecting…"
                         JamConnectionStatus.CONNECTED -> {
                             val role = if (state.isHost) "Host" else "Following host"
                             "$role · ${state.members.size.coerceAtLeast(1)} listening"
@@ -139,8 +178,16 @@ fun JamBottomSheet(
                     }
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
                         color = YtmPalette.TextSecondary,
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = YtmPalette.TextSecondary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -170,7 +217,7 @@ fun JamBottomSheet(
                         text = note,
                         color = YtmPalette.TextPrimary,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     )
                 }
             }
@@ -184,11 +231,12 @@ fun JamBottomSheet(
                     },
                     label = { Text("Your name") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 Surface(
-                    color = YtmPalette.SurfaceElevated,
+                    color = Color(0xFF171B20),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, YtmPalette.Hairline),
                     modifier = Modifier.fillMaxWidth(),
@@ -216,6 +264,7 @@ fun JamBottomSheet(
                                 containerColor = Color.White,
                                 contentColor = YtmPalette.CanvasBase,
                             ),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Start a jam", fontWeight = FontWeight.SemiBold)
@@ -224,7 +273,7 @@ fun JamBottomSheet(
                 }
 
                 Surface(
-                    color = YtmPalette.SurfaceElevated,
+                    color = Color(0xFF171B20),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, YtmPalette.Hairline),
                     modifier = Modifier.fillMaxWidth(),
@@ -243,6 +292,7 @@ fun JamBottomSheet(
                             onValueChange = { joinCodeInput = it },
                             placeholder = { Text("6-character code or invite link") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         FilledTonalButton(
@@ -251,22 +301,22 @@ fun JamBottomSheet(
                                 onJoinJam(joinCodeInput)
                             },
                             enabled = joinCodeInput.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Join jam", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
             } else {
-                // Active room tabs: Room | Chat
+                // Sleek compact Room | Chat switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(YtmPalette.SurfaceElevated)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF191E24))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     JamTabPill(
                         label = "Room",
@@ -316,19 +366,19 @@ private fun JamTabPill(
     Surface(
         onClick = onClick,
         color = if (selected) Color.White else Color.Transparent,
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(8.dp),
         modifier = modifier,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (selected) YtmPalette.CanvasBase else YtmPalette.TextSecondary,
             )
@@ -369,7 +419,7 @@ private fun JamRoomTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Surface(
-            color = YtmPalette.SurfaceElevated,
+            color = Color(0xFF171B20),
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, YtmPalette.Hairline),
             modifier = Modifier.fillMaxWidth(),
@@ -402,6 +452,7 @@ private fun JamRoomTab(
                             cm.setPrimaryClip(ClipData.newPlainText("Jam code", roomCode))
                             Toast.makeText(context, "Code copied: $roomCode", Toast.LENGTH_SHORT).show()
                         },
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -420,6 +471,7 @@ private fun JamRoomTab(
                             containerColor = Color.White,
                             contentColor = YtmPalette.CanvasBase,
                         ),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -432,7 +484,7 @@ private fun JamRoomTab(
 
         if (state.isHost) {
             Surface(
-                color = YtmPalette.SurfaceElevated,
+                color = Color(0xFF171B20),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, YtmPalette.Hairline),
                 modifier = Modifier.fillMaxWidth(),
@@ -480,6 +532,7 @@ private fun JamRoomTab(
                 text = guestHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = YtmPalette.TextSecondary,
+                modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
 
@@ -502,7 +555,7 @@ private fun JamRoomTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(YtmPalette.GlassChip)
+                            .background(Color(0xFF171B20))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -517,7 +570,7 @@ private fun JamRoomTab(
                                 text = member.name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = YtmPalette.CanvasBase,
+                                color = if (isMemberHost) Color.White else YtmPalette.CanvasBase,
                             )
                         }
                         Spacer(Modifier.width(10.dp))
@@ -530,12 +583,18 @@ private fun JamRoomTab(
                             modifier = Modifier.weight(1f),
                         )
                         if (isMemberHost) {
-                            Text(
-                                text = "Host",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = YtmPalette.RedAccent,
-                            )
+                            Surface(
+                                color = YtmPalette.RedAccent.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = "Host",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = YtmPalette.RedAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -544,8 +603,9 @@ private fun JamRoomTab(
 
         OutlinedButton(
             onClick = onLeaveOrEnd,
-            border = BorderStroke(1.dp, YtmPalette.CoralAccent.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, YtmPalette.CoralAccent.copy(alpha = 0.55f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = YtmPalette.CoralAccent),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
@@ -553,7 +613,6 @@ private fun JamRoomTab(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -569,7 +628,16 @@ private fun JamChatTab(
     var replyingTo by remember { mutableStateOf<JamChatMessage?>(null) }
     var actionMsgId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    val myId = state.youId.orEmpty()
+    val scope = rememberCoroutineScope()
+    val myChatId = state.chatClientId.ifEmpty { state.youId.orEmpty() }
+
+    val isAtBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
 
     LaunchedEffect(state.chatMessages.size) {
         if (state.chatMessages.isNotEmpty()) {
@@ -577,157 +645,215 @@ private fun JamChatTab(
         }
     }
 
+    val myBubbleBrush = remember {
+        Brush.linearGradient(
+            listOf(Color(0xFF4D1A29), Color(0xFF36121D))
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(410.dp),
+            .fillMaxHeight(0.68f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Ephemeral privacy banner
-        Surface(
-            color = YtmPalette.GlassChip,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
+        // Subtle ephemeral privacy pill
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF171C22))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = Color(0xFF4ADE80),
-                    modifier = Modifier.size(12.dp),
-                )
-                Text(
-                    text = "E2E encrypted · RAM only · Auto-clears after 1h",
-                    fontSize = 11.sp,
-                    color = YtmPalette.TextSecondary,
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = Color(0xFF4ADE80),
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = "E2E encrypted · RAM only · Clears after 1h",
+                fontSize = 10.5.sp,
+                color = YtmPalette.TextSecondary,
+            )
         }
 
-        // Messages list
+        // Messages container with subtle scroll-to-bottom button
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (state.chatMessages.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Say hi to your jam room!\nMessages vanish after 1 hour and are never saved.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = YtmPalette.TextSecondary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Say hi to your jam room 👋",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = "Messages auto-delete after 1 hour\nand are never stored on your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 6.dp),
                 ) {
-                    items(state.chatMessages, key = { it.id }) { msg ->
-                        val isMine = msg.senderId == myId && myId.isNotEmpty()
+                    itemsIndexed(
+                        state.chatMessages,
+                        key = { _, msg -> msg.id },
+                    ) { idx, msg ->
+                        val isMine = msg.isMine ||
+                            (myChatId.isNotEmpty() && msg.senderId == myChatId) ||
+                            (!state.youId.isNullOrEmpty() && msg.senderId == state.youId)
+                        val prev = state.chatMessages.getOrNull(idx - 1)
+                        val next = state.chatMessages.getOrNull(idx + 1)
+                        val prevSameSender = prev != null &&
+                            ((prev.isMine || prev.senderId == myChatId) == isMine) &&
+                            prev.senderId == msg.senderId
+                        val nextSameSender = next != null &&
+                            ((next.isMine || next.senderId == myChatId) == isMine) &&
+                            next.senderId == msg.senderId
                         val showActions = actionMsgId == msg.id
+
+                        val bubbleShape = RoundedCornerShape(
+                            topStart = if (!isMine && prevSameSender) 6.dp else 16.dp,
+                            topEnd = if (isMine && prevSameSender) 6.dp else 16.dp,
+                            bottomStart = if (!isMine && !nextSameSender) 4.dp else 16.dp,
+                            bottomEnd = if (isMine && !nextSameSender) 4.dp else 16.dp,
+                        )
+
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (prevSameSender) 2.dp else 8.dp),
                             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                         ) {
-                            Surface(
-                                color = if (isMine) Color(0xFF3E1823) else Color(0xFF1B2127),
-                                shape = RoundedCornerShape(
-                                    topStart = 14.dp,
-                                    topEnd = 14.dp,
-                                    bottomStart = if (isMine) 14.dp else 4.dp,
-                                    bottomEnd = if (isMine) 4.dp else 14.dp,
-                                ),
-                                border = BorderStroke(
-                                    0.5.dp,
-                                    if (isMine) YtmPalette.RedAccent.copy(alpha = 0.35f) else YtmPalette.Hairline,
-                                ),
-                                modifier = Modifier
-                                    .widthIn(max = 278.dp)
-                                    .combinedClickable(
-                                        onClick = {
-                                            actionMsgId = if (showActions) null else msg.id
-                                        },
-                                        onLongClick = {
-                                            replyingTo = msg
-                                            actionMsgId = null
-                                        },
-                                    ),
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    if (!isMine) {
-                                        Text(
-                                            text = msg.senderName,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = senderAccentColor(msg.senderId),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (!msg.replyToText.isNullOrBlank()) {
-                                        Row(
+                                if (!isMine) {
+                                    if (!nextSameSender) {
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color.Black.copy(alpha = 0.28f))
-                                                .padding(horizontal = 7.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(senderAccentColor(msg.senderId)),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(3.dp)
-                                                    .height(24.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(YtmPalette.RedAccent)
+                                            Text(
+                                                text = msg.senderName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = YtmPalette.CanvasBase,
                                             )
-                                            Spacer(Modifier.width(6.dp))
-                                            Column {
-                                                Text(
-                                                    text = msg.replyToSender ?: "Message",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White.copy(alpha = 0.85f),
-                                                    maxLines = 1,
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(26.dp))
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(min = 68.dp, max = 278.dp)
+                                        .clip(bubbleShape)
+                                        .then(
+                                            if (isMine) Modifier.background(myBubbleBrush)
+                                            else Modifier.background(Color(0xFF1D232A))
+                                        )
+                                        .combinedClickable(
+                                            onClick = { actionMsgId = if (showActions) null else msg.id },
+                                            onLongClick = {
+                                                replyingTo = msg
+                                                actionMsgId = null
+                                            },
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.width(IntrinsicSize.Max),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        if (!isMine && !prevSameSender) {
+                                            Text(
+                                                text = msg.senderName,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = senderAccentColor(msg.senderId),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (!msg.replyToText.isNullOrBlank()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 2.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color.Black.copy(alpha = 0.28f))
+                                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.5.dp)
+                                                        .height(22.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(YtmPalette.RedAccent)
                                                 )
-                                                Text(
-                                                    text = msg.replyToText,
-                                                    fontSize = 11.sp,
-                                                    color = YtmPalette.TextSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Column {
+                                                    Text(
+                                                        text = msg.replyToSender ?: "Message",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color.White.copy(alpha = 0.9f),
+                                                        maxLines = 1,
+                                                    )
+                                                    Text(
+                                                        text = msg.replyToText,
+                                                        fontSize = 11.sp,
+                                                        color = YtmPalette.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White,
-                                    )
-                                    Row(
-                                        modifier = Modifier.align(Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
                                         Text(
-                                            text = formatMsgTime(msg.sentAtMs),
-                                            fontSize = 10.sp,
-                                            color = Color.White.copy(alpha = 0.55f),
+                                            text = msg.text,
+                                            fontSize = 14.5.sp,
+                                            lineHeight = 19.sp,
+                                            color = Color.White,
                                         )
-                                        if (isMine) {
-                                            Icon(
-                                                imageVector = Icons.Default.Done,
-                                                contentDescription = null,
-                                                tint = Color(0xFF7DD3FC),
-                                                modifier = Modifier.size(12.dp),
+                                        Row(
+                                            modifier = Modifier.align(Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(
+                                                text = formatMsgTime(msg.sentAtMs),
+                                                fontSize = 9.5.sp,
+                                                color = Color.White.copy(alpha = 0.55f),
                                             )
+                                            if (isMine) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DoneAll,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF7DD3FC),
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -737,16 +863,18 @@ private fun JamChatTab(
                             if (msg.reactions.isNotEmpty()) {
                                 val grouped = msg.reactions.values.groupingBy { it }.eachCount()
                                 Row(
-                                    modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp),
+                                    modifier = Modifier.padding(
+                                        top = 2.dp,
+                                        start = if (isMine) 0.dp else 36.dp,
+                                        end = if (isMine) 4.dp else 0.dp,
+                                    ),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     grouped.forEach { (emoji, count) ->
-                                        val mineReacted = msg.reactions[myId] == emoji
+                                        val mineReacted = msg.reactions[myChatId] == emoji
                                         Surface(
-                                            onClick = {
-                                                onReact(msg.id, if (mineReacted) null else emoji)
-                                            },
-                                            color = if (mineReacted) YtmPalette.RedAccent.copy(alpha = 0.25f) else YtmPalette.SurfaceElevated,
+                                            onClick = { onReact(msg.id, if (mineReacted) null else emoji) },
+                                            color = if (mineReacted) YtmPalette.RedAccent.copy(alpha = 0.25f) else Color(0xFF1F252C),
                                             shape = RoundedCornerShape(999.dp),
                                             border = BorderStroke(0.5.dp, YtmPalette.Hairline),
                                         ) {
@@ -760,13 +888,16 @@ private fun JamChatTab(
                                 }
                             }
 
-                            // Tap quick-action bar (Reply + Emoji reactions)
+                            // Quick reaction + reply toolbar on tap
                             if (showActions) {
                                 Surface(
-                                    color = Color(0xFF20262D),
+                                    color = Color(0xFF222830),
                                     shape = RoundedCornerShape(999.dp),
                                     border = BorderStroke(1.dp, YtmPalette.GlassChipBorder),
-                                    modifier = Modifier.padding(top = 4.dp),
+                                    modifier = Modifier.padding(
+                                        top = 4.dp,
+                                        start = if (isMine) 0.dp else 34.dp,
+                                    ),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -774,7 +905,7 @@ private fun JamChatTab(
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         QUICK_REACTIONS.forEach { emoji ->
-                                            val mineReacted = msg.reactions[myId] == emoji
+                                            val mineReacted = msg.reactions[myChatId] == emoji
                                             Box(
                                                 modifier = Modifier
                                                     .clip(CircleShape)
@@ -806,22 +937,45 @@ private fun JamChatTab(
                             }
                         }
                     }
+
+                    if (state.typingUsers.isNotEmpty()) {
+                        item(key = "typing_indicator") {
+                            TypingBubbleRow(names = state.typingUsers)
+                        }
+                    }
                 }
             }
-        }
 
-        // Typing indicator
-        if (state.typingUsers.isNotEmpty()) {
-            val label = when (state.typingUsers.size) {
-                1 -> "${state.typingUsers[0]} is typing…"
-                else -> "${state.typingUsers.joinToString(", ")} are typing…"
+            // Floating jump-to-bottom button when scrolled up
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isAtBottom && state.chatMessages.isNotEmpty(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 6.dp, bottom = 6.dp),
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            listState.animateScrollToItem(state.chatMessages.lastIndex)
+                        }
+                    },
+                    shape = CircleShape,
+                    color = Color(0xFF232A32),
+                    border = BorderStroke(1.dp, YtmPalette.Hairline),
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Scroll to latest",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
-            Text(
-                text = label,
-                fontSize = 11.5.sp,
-                color = Color(0xFF4ADE80),
-                modifier = Modifier.padding(horizontal = 6.dp),
-            )
         }
 
         // Reply preview bar
@@ -829,22 +983,22 @@ private fun JamChatTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(YtmPalette.SurfaceElevated)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF191F26))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
                         .width(3.dp)
-                        .height(28.dp)
+                        .height(26.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(YtmPalette.RedAccent)
                 )
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Replying to ${target.senderName}",
+                        text = if (target.isMine) "Replying to yourself" else "Replying to ${target.senderName}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
@@ -871,12 +1025,12 @@ private fun JamChatTab(
             }
         }
 
-        // Composer row
+        // Sleek WhatsApp-style composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(top = 2.dp),
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TextField(
@@ -885,8 +1039,14 @@ private fun JamChatTab(
                     draft = it.take(1000)
                     if (draft.isNotBlank()) onTyping()
                 },
-                placeholder = { Text("Message room…", color = YtmPalette.TextSecondary) },
-                maxLines = 3,
+                placeholder = {
+                    Text(
+                        text = "Message",
+                        color = YtmPalette.TextSecondary,
+                        fontSize = 15.sp,
+                    )
+                },
+                maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
                     onSend = {
@@ -899,22 +1059,22 @@ private fun JamChatTab(
                 ),
                 shape = RoundedCornerShape(24.dp),
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = YtmPalette.SurfaceElevated,
-                    unfocusedContainerColor = YtmPalette.SurfaceElevated,
+                    focusedContainerColor = Color(0xFF1B2128),
+                    unfocusedContainerColor = Color(0xFF1B2128),
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
                 ),
-                modifier = Modifier
-                    .weight(1f)
-                    .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(24.dp)),
+                modifier = Modifier.weight(1f),
             )
             Box(
                 modifier = Modifier
+                    .padding(bottom = 4.dp)
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(if (draft.isNotBlank()) Color.White else YtmPalette.GlassChip)
+                    .background(if (draft.isNotBlank()) Color.White else Color(0xFF232930))
                     .clickable(enabled = draft.isNotBlank()) {
                         onSend(draft, replyingTo)
                         draft = ""
@@ -929,6 +1089,53 @@ private fun JamChatTab(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TypingBubbleRow(names: List<String>) {
+    val label = if (names.size == 1) names[0] else "${names.size} people"
+    val transition = rememberInfiniteTransition(label = "jam_typing")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Spacer(Modifier.width(26.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF1D232A))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            repeat(3) { idx ->
+                val alpha by transition.animateFloat(
+                    initialValue = 0.25f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 550, delayMillis = idx * 140),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "typing_dot_$idx",
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = alpha))
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = YtmPalette.TextSecondary,
+            )
         }
     }
 }

@@ -2,6 +2,10 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.29
+- **Fixed Jam chat bubble alignment glitch:** your own messages now use a stable per-session `chatClientId` and explicit `isMine` flag (plus duplicate-ID guard), so your messages always stay right-aligned with ruby gradient + double checkmarks even if the Jam WebSocket reconnects or assigns a new `youId`.
+- **Polished Jam & Chat UI:** responsive sheet height (`fillMaxHeight(0.68f)` + `imePadding`), compact header with live green connection dot + close button, sleek **Room | Chat** segmented control, snug `IntrinsicSize.Max` WhatsApp-style bubbles with grouped consecutive messages, colored initial avatars for friends, pulsing 3-dot typing indicator bubble, floating scroll-to-bottom chevron button, and cleaner borderless composer.
+
 ## v0.4.2-android.28
 - **Ephemeral E2E-encrypted Jam chat (WhatsApp-style, RAM-only):**
   - Added **Room / Chat** tabs inside the Jam sheet with a live unread message badge on both the Chat tab and the top-bar Jam icon.

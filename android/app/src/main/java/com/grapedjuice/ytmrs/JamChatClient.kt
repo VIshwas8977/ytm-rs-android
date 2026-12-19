@@ -32,6 +32,7 @@ data class JamChatMessage(
     val replyToSender: String? = null,
     val replyToText: String? = null,
     val reactions: Map<String, String> = emptyMap(), // senderId -> emoji
+    val isMine: Boolean = false,
 )
 
 sealed interface JamChatEvent {
@@ -142,15 +143,18 @@ class JamChatClient(
                 }
                 val text = obj.optString("txt", "").take(MAX_MSG_LEN)
                 if (text.isBlank()) return
+                val senderId = obj.optString("sid", "")
+                val myId = myIdProvider()
                 val msg = JamChatMessage(
                     id = id,
-                    senderId = obj.optString("sid", ""),
+                    senderId = senderId,
                     senderName = obj.optString("name", "Guest").take(24),
                     text = text,
                     sentAtMs = sentAt,
                     replyToId = obj.optString("rid", "").takeIf { it.isNotBlank() },
                     replyToSender = obj.optString("rname", "").takeIf { it.isNotBlank() },
                     replyToText = obj.optString("rtxt", "").takeIf { it.isNotBlank() },
+                    isMine = myId.isNotEmpty() && senderId == myId,
                 )
                 mainHandler.post { onEvent(JamChatEvent.MessageReceived(msg)) }
             }
@@ -188,6 +192,7 @@ class JamChatClient(
             replyToId = replyTo?.id,
             replyToSender = replyTo?.senderName,
             replyToText = replyTo?.text?.take(90),
+            isMine = true,
         )
         synchronized(seenIds) { seenIds.add(msg.id) }
         val payload = JSONObject().apply {

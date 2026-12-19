@@ -2672,21 +2672,21 @@ class MainViewModel(
     }
 
     fun reactJamChatMessage(messageId: String, emoji: String?) {
-        val myId = _state.value.jamState.youId.orEmpty()
-        if (myId.isEmpty()) return
+        val myChatId = _state.value.jamState.chatClientId.ifEmpty { _state.value.jamState.youId.orEmpty() }
+        if (myChatId.isEmpty()) return
         jamChatClient?.sendReaction(messageId, emoji)
-        applyJamChatReaction(messageId, myId, emoji)
+        applyJamChatReaction(messageId, myChatId, emoji)
     }
 
     fun notifyJamTyping() {
         jamChatClient?.sendTyping()
     }
 
-    private fun startJamChat(code: String) {
+    private fun startJamChat(code: String, chatClientId: String) {
         stopJamChatAndWipe()
         val chat = JamChatClient(
             roomCode = code,
-            myIdProvider = { _state.value.jamState.youId.orEmpty() },
+            myIdProvider = { _state.value.jamState.chatClientId.ifEmpty { _state.value.jamState.youId.orEmpty() } },
             myNameProvider = { _state.value.jamState.displayName.ifBlank { "Guest" } },
             onEvent = ::handleJamChatEvent,
         )
@@ -2758,10 +2758,19 @@ class MainViewModel(
         when (event) {
             is JamChatEvent.MessageReceived -> {
                 _state.update { cur ->
+                    val myChatId = cur.jamState.chatClientId
+                    val patched = event.message.copy(
+                        isMine = event.message.isMine ||
+                            (myChatId.isNotEmpty() && event.message.senderId == myChatId)
+                    )
+                    // Avoid duplicates if echoed back.
+                    if (cur.jamState.chatMessages.any { it.id == patched.id }) {
+                        return@update cur
+                    }
                     val isViewingChat = cur.jamState.showSheet && cur.jamState.activeTab == 1
-                    val nextUnread = if (isViewingChat) 0 else cur.jamState.unreadChatCount + 1
-                    val pruned = pruneExpiredMessages(cur.jamState.chatMessages + event.message)
-                    synchronized(jamTypingDeadlines) { jamTypingDeadlines.remove(event.message.senderId) }
+                    val nextUnread = if (isViewingChat || patched.isMine) 0 else cur.jamState.unreadChatCount + 1
+                    val pruned = pruneExpiredMessages(cur.jamState.chatMessages + patched)
+                    synchronized(jamTypingDeadlines) { jamTypingDeadlines.remove(patched.senderId) }
                     val activeTyping = synchronized(jamTypingDeadlines) {
                         jamTypingDeadlines.values.map { it.first }.distinct()
                     }
@@ -2822,11 +2831,13 @@ class MainViewModel(
                     members = emptyList(),
                     youId = null,
                     hostId = null,
+                    chatClientId = java.util.UUID.randomUUID().toString(),
                     activeTab = 0,
                 )
             )
         }
 
+        val chatId = _state.value.jamState.chatClientId
         val client = JamClient(
             code = code,
             initialCreate = create,
@@ -2835,7 +2846,7 @@ class MainViewModel(
         )
         jamClient = client
         client.start()
-        startJamChat(code)
+        startJamChat(code, chatId)
     }
 
     fun leaveOrEndJam() {

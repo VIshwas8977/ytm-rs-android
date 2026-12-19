@@ -56,6 +56,7 @@ data class JamUiState(
     val code: String? = null,
     val youId: String? = null,
     val hostId: String? = null,
+    val chatClientId: String = "",
     val guestControl: Boolean = false,
     val guestQueue: Boolean = true,
     val members: List<JamMember> = emptyList(),
