@@ -461,6 +461,15 @@ fun SettingsScreen(
                         checked = settings.amoledBlack,
                         onCheckedChange = { onUpdateSettings(settings.copy(amoledBlack = it)) },
                     )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "YouTube Music recommendations Home",
+                        subtitle = "Switch Home from the 3D CD carousel to YouTube Music Speed Dial, Song Mixes, and shelves.",
+                        checked = settings.homeRecommendationsFeed,
+                        onCheckedChange = { onUpdateSettings(settings.copy(homeRecommendationsFeed = it)) },
+                    )
                 }
             }
 

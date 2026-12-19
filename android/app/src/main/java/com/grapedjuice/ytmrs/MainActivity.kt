@@ -496,6 +496,9 @@ class MainViewModel(
                 error = null,
             )
         }
+        if (tab == AppTab.HOME && _state.value.settings.homeRecommendationsFeed) {
+            ensureHomeLoaded(force = false)
+        }
         if (tab == AppTab.LIBRARY && _state.value.account != null) {
             ensureLibraryTabLoaded(_state.value.libraryTab, force = false)
         }
@@ -563,7 +566,15 @@ class MainViewModel(
     }
 
     fun refreshHome() {
-        ensureLibraryPlaylistsForPicker(force = true)
+        if (_state.value.settings.homeRecommendationsFeed) {
+            ensureHomeLoaded(force = true)
+        } else {
+            ensureLibraryPlaylistsForPicker(force = true)
+        }
+    }
+
+    fun ensureHomeFeedLoaded() {
+        ensureHomeLoaded(force = false)
     }
 
     fun ensureLibraryPlaylistsForPicker(force: Boolean) {
@@ -1859,6 +1870,9 @@ class MainViewModel(
             if (old.externalLyrics != newSettings.externalLyrics) {
                 _state.update { it.copy(lyricsState = LyricsUiState()) }
             }
+            if (newSettings.homeRecommendationsFeed && !old.homeRecommendationsFeed) {
+                ensureHomeLoaded(force = false)
+            }
             if (old.includeVideos != newSettings.includeVideos || old.privateMode != newSettings.privateMode) {
                 _state.update { it.copy(homeState = it.homeState.copy(loaded = false)) }
                 if (_state.value.currentTab == AppTab.HOME) {
@@ -2819,20 +2833,34 @@ fun YtmScreen(
                     )
 
                     null -> when (state.currentTab) {
-                        AppTab.HOME -> HomeScreen(
-                            cdDeck = state.homeCdDeck,
-                            libraryPlaylistsState = state.playlistsState,
-                            isSignedIn = state.account != null,
-                            gradientPalette = songPalette,
-                            playingPlaylistId = state.playingDeckPlaylistId,
-                            onOpenPlaylist = viewModel::openPlaylist,
-                            onPlayPlaylist = viewModel::playDeckPlaylist,
-                            onEnsureLibraryPlaylists = viewModel::ensureLibraryPlaylistsForPicker,
-                            onTogglePlaylistInDeck = viewModel::togglePlaylistInCdDeck,
-                            onRemoveFromDeck = viewModel::removeFromCdDeck,
-                            onMoveInDeck = viewModel::moveCdDeckItem,
-                            onSignInClick = viewModel::openLogin,
-                        )
+                        AppTab.HOME -> if (state.settings.homeRecommendationsFeed) {
+                            YtmRecommendationsHomeScreen(
+                                state = state.homeState,
+                                currentTrackId = state.currentTrack?.id,
+                                onEnsureLoaded = viewModel::ensureHomeFeedLoaded,
+                                onRefresh = viewModel::refreshHome,
+                                onLoadMore = viewModel::loadMoreHome,
+                                onOpenCard = viewModel::openCard,
+                                onPlayTracks = viewModel::playTrackList,
+                                onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
+                                onOpenDownloads = viewModel::openDownloadsInLibrary,
+                            )
+                        } else {
+                            HomeScreen(
+                                cdDeck = state.homeCdDeck,
+                                libraryPlaylistsState = state.playlistsState,
+                                isSignedIn = state.account != null,
+                                gradientPalette = songPalette,
+                                playingPlaylistId = state.playingDeckPlaylistId,
+                                onOpenPlaylist = viewModel::openPlaylist,
+                                onPlayPlaylist = viewModel::playDeckPlaylist,
+                                onEnsureLibraryPlaylists = viewModel::ensureLibraryPlaylistsForPicker,
+                                onTogglePlaylistInDeck = viewModel::togglePlaylistInCdDeck,
+                                onRemoveFromDeck = viewModel::removeFromCdDeck,
+                                onMoveInDeck = viewModel::moveCdDeckItem,
+                                onSignInClick = viewModel::openLogin,
+                            )
+                        }
 
                         AppTab.SEARCH -> Column(
                             modifier = Modifier.fillMaxSize()
