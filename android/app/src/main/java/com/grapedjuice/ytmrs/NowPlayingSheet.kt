@@ -66,6 +66,7 @@ fun NowPlayingOverlay(
     onOpenSongMenu: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
+    onArtistClick: () -> Unit = {},
 ) {
     val backdropBrush = remember(gradientPalette) {
         Brush.verticalGradient(
@@ -183,6 +184,13 @@ fun NowPlayingOverlay(
                         color = YtmPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                enabled = track.artists.isNotBlank(),
+                                onClick = onArtistClick,
+                            )
+                            .padding(vertical = 2.dp),
                     )
                 }
                 if (canRate) {

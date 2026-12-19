@@ -1376,6 +1376,44 @@ class MainViewModel(
         }
     }
 
+    fun openTrackArtist(track: TrackItem) {
+        val directId = track.artistId?.takeIf { it.isNotBlank() }
+        dismissNowPlaying()
+        if (directId != null) {
+            openArtist(directId)
+            return
+        }
+        val primaryName = track.artists
+            .split(",", "&", "•", "·")
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+            ?: return
+        _state.update { it.copy(detailLoading = true, detailError = null, error = null) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val res = bridge.searchFiltered(primaryName, SearchFilterValue.ARTISTS)
+                    (res.cards + res.artists).firstOrNull { it.id.isNotBlank() }?.id
+                }
+            }.onSuccess { artistId ->
+                if (artistId != null) {
+                    openArtist(artistId)
+                } else {
+                    _state.update {
+                        it.copy(detailLoading = false, statusNote = "Artist page not found for \"$primaryName\"")
+                    }
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        detailLoading = false,
+                        error = err.message ?: err.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
     fun openArtist(id: String) {
         _state.update { it.copy(detailLoading = true, detailError = null) }
         viewModelScope.launch {
@@ -3045,6 +3083,7 @@ fun YtmScreen(
                     onOpenSongMenu = { viewModel.openSongMenu(track) },
                     onOpenQueue = viewModel::openQueueSheet,
                     onOpenLyrics = viewModel::openLyricsSheet,
+                    onArtistClick = { viewModel.openTrackArtist(track) },
                 )
             }
         }
