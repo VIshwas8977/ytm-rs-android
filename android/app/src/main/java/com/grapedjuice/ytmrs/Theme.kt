@@ -117,14 +117,41 @@ internal fun artworkCandidateUrls(url: String?, targetPx: Int = 1200): List<Stri
     return out.distinct()
 }
 
+private val SongPaletteCache = android.util.LruCache<String, DynamicGradientPalette>(128)
+
+internal fun clearSongPaletteCache() {
+    SongPaletteCache.evictAll()
+}
+
+@Composable
+internal fun rememberSizedImageRequest(url: String?, sizePx: Int): Any? {
+    val context = LocalContext.current
+    return remember(context, url, sizePx) {
+        if (url.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(url)
+            .size(sizePx, sizePx)
+            .crossfade(true)
+            .build()
+    }
+}
+
 @Composable
 internal fun rememberAnimatedSongPalette(thumbnailUrl: String?): DynamicGradientPalette {
     val context = LocalContext.current
-    var target by remember { mutableStateOf(DefaultGradientPalette) }
+    val initial = remember(thumbnailUrl) {
+        if (thumbnailUrl.isNullOrBlank()) DefaultGradientPalette
+        else SongPaletteCache.get(thumbnailUrl) ?: DefaultGradientPalette
+    }
+    var target by remember { mutableStateOf(initial) }
 
     LaunchedEffect(thumbnailUrl) {
         if (thumbnailUrl.isNullOrBlank()) {
             target = DefaultGradientPalette
+            return@LaunchedEffect
+        }
+        SongPaletteCache.get(thumbnailUrl)?.let { cached ->
+            target = cached
             return@LaunchedEffect
         }
         val sampleUrl = highResArtworkUrl(thumbnailUrl, 240) ?: thumbnailUrl
@@ -138,7 +165,9 @@ internal fun rememberAnimatedSongPalette(thumbnailUrl: String?): DynamicGradient
                 val result = context.imageLoader.execute(request) as? SuccessResult
                 val bmp = result?.drawable?.toBitmap(width = 48, height = 48)
                 if (bmp != null) {
-                    extractSongGradientPalette(bmp)
+                    extractSongGradientPalette(bmp).also {
+                        SongPaletteCache.put(thumbnailUrl, it)
+                    }
                 } else {
                     DefaultGradientPalette
                 }

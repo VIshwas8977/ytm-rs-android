@@ -261,6 +261,15 @@ fun SettingsScreen(
                     HorizontalDivider(color = YtmPalette.Hairline)
 
                     SettingsSwitchRow(
+                        title = "Restore last song on launch",
+                        subtitle = "Keep your last song and position ready (paused) after closing the app.",
+                        checked = settings.restoreLastTrackOnLaunch,
+                        onCheckedChange = { onUpdateSettings(settings.copy(restoreLastTrackOnLaunch = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
                         title = "Show music videos on Home",
                         subtitle = "Include music video shelves on the YouTube Music Home feed.",
                         checked = settings.includeVideos,
@@ -521,6 +530,12 @@ fun SettingsScreen(
                         color = YtmPalette.TextSecondary,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+                    TextButton(
+                        onClick = { LocalPersistence.copyScrubbedDiagnostics(context) },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                    ) {
+                        Text("Copy debug log (cookies scrubbed)", color = YtmPalette.TextSecondary)
+                    }
 
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider(color = YtmPalette.Hairline)

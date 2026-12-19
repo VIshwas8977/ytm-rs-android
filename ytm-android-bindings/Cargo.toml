@@ -26,4 +26,4 @@ log = "0.4.34"
 thiserror = "2.0"
 tokio = { version = "1.53.2", features = ["rt-multi-thread"] }
 uniffi = "0.29"
-ytm-core = { path = "../ytm-core", features = ["rustls"] }
+ytm-core = { path = "../ytm-core", features = ["rustls", "tagging"] }

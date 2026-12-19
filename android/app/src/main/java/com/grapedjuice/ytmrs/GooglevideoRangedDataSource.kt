@@ -1,5 +1,6 @@
 package com.grapedjuice.ytmrs
 
+import android.content.Context
 import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
@@ -9,14 +10,18 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 
 /**
@@ -72,6 +77,8 @@ internal class GooglevideoRangedDataSource(
         transferInitializing(dataSpec)
         currentUrl = uri.toString()
         baseCacheKey = buildCacheKey(uri)
+        activeTrackCacheKey.set(baseCacheKey)
+        cancelStalePrefetches(keepPrefixes = setOfNotNull(baseCacheKey, nextPrefetchCacheKey.get()))
         headers = mergeHeaders(dataSpec.httpRequestHeaders)
         totalLength = clen
 
@@ -199,16 +206,25 @@ internal class GooglevideoRangedDataSource(
         val headersSnapshot = headers
         val start = blockStart(blockIdx)
         val end = blockEndInclusive(blockIdx, total)
+        val expected = (end - start + 1L).toInt()
 
         executor.execute {
             try {
-                val bytes = downloadRangeWithFallback(urlSnapshot, headersSnapshot, start, end)
+                val diskBytes = readDiskChunk(key, expected)
+                if (diskBytes != null) {
+                    ChunkCache.put(key, diskBytes)
+                    created.complete(diskBytes)
+                    return@execute
+                }
+                val bytes = downloadRangeWithFallback(key, urlSnapshot, headersSnapshot, start, end)
                 ChunkCache.put(key, bytes)
+                writeDiskChunk(key, bytes)
                 created.complete(bytes)
             } catch (t: Throwable) {
                 created.completeExceptionally(t)
             } finally {
                 inFlight.remove(key, created)
+                inFlightCalls.remove(key)
             }
         }
         return created
@@ -217,6 +233,7 @@ internal class GooglevideoRangedDataSource(
     private class HttpRefusedException(val statusCode: Int) : IOException("HTTP $statusCode")
 
     private fun downloadRangeWithFallback(
+        cacheKey: String,
         url: String,
         reqHeaders: Map<String, String>,
         start: Long,
@@ -234,6 +251,9 @@ internal class GooglevideoRangedDataSource(
             // Try &range= query param first (fastest on googlevideo), then Range: header fallback.
             val modes = if (sawRefused) listOf(true) else listOf(true, false)
             for (useRangeParam in modes) {
+                if (Thread.currentThread().isInterrupted || inFlight[cacheKey] == null) {
+                    throw IOException("Chunk request cancelled")
+                }
                 try {
                     val reqUrl = if (useRangeParam) "$candidate&range=$start-$end" else candidate
                     val builder = Request.Builder().url(reqUrl)
@@ -245,7 +265,9 @@ internal class GooglevideoRangedDataSource(
                     if (!useRangeParam) {
                         builder.header("Range", "bytes=$start-$end")
                     }
-                    okHttpClient.newCall(builder.build()).execute().use { resp ->
+                    val call = okHttpClient.newCall(builder.build())
+                    inFlightCalls[cacheKey] = call
+                    call.execute().use { resp ->
                         if (resp.code == 403 || resp.code == 410) {
                             sawRefused = true
                             android.util.Log.w("ytm-rs", "Chunk $start-$end refused (HTTP ${resp.code}) from $host")
@@ -268,8 +290,11 @@ internal class GooglevideoRangedDataSource(
                 } catch (t: Throwable) {
                     lastErr = t
                     if (t !is HttpRefusedException) {
+                        if (inFlight[cacheKey] == null) throw IOException("Chunk request cancelled", t)
                         Thread.sleep(100)
                     }
+                } finally {
+                    inFlightCalls.remove(cacheKey)
                 }
             }
         }
@@ -280,13 +305,91 @@ internal class GooglevideoRangedDataSource(
         private const val FIRST_BLOCK = 128 * 1024L
         private const val NEXT_BLOCK = 512 * 1024L
         private const val LOOKAHEAD_BLOCKS = 2
+        private const val DISK_CACHE_MAX_BYTES = 200L * 1024L * 1024L
+        private const val DISK_CACHE_DIR = "audio_chunks"
 
         private val executor: ExecutorService = Executors.newFixedThreadPool(6)
+        private val diskExecutor: ExecutorService = Executors.newSingleThreadExecutor()
         private val inFlight = ConcurrentHashMap<String, CompletableFuture<ByteArray>>()
+        private val inFlightCalls = ConcurrentHashMap<String, Call>()
+        private val activeTrackCacheKey = AtomicReference<String?>(null)
+        private val nextPrefetchCacheKey = AtomicReference<String?>(null)
+        private val diskWriteCounter = AtomicInteger(0)
+
+        @Volatile
+        private var diskCacheDir: File? = null
 
         // 24 MB in-memory LRU block cache for instant seeks & pre-warmed next-track starts.
         private object ChunkCache : LruCache<String, ByteArray>(24 * 1024 * 1024) {
             override fun sizeOf(key: String, value: ByteArray): Int = value.size
+        }
+
+        fun initDiskCache(context: Context) {
+            diskCacheDir = File(context.applicationContext.cacheDir, DISK_CACHE_DIR).apply { mkdirs() }
+        }
+
+        fun clearAllCaches() {
+            ChunkCache.evictAll()
+            cancelStalePrefetches(emptySet())
+            diskExecutor.execute {
+                runCatching { diskCacheDir?.listFiles()?.forEach { it.delete() } }
+            }
+        }
+
+        private fun cancelStalePrefetches(keepPrefixes: Set<String>) {
+            val keysToDrop = inFlight.keys.filter { key ->
+                keepPrefixes.none { prefix -> key.startsWith("$prefix#") }
+            }
+            for (key in keysToDrop) {
+                inFlightCalls.remove(key)?.cancel()
+                inFlight.remove(key)?.cancel(true)
+            }
+        }
+
+        private fun diskFileFor(key: String): File? {
+            val dir = diskCacheDir ?: return null
+            val safe = key.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            return File(dir, "$safe.chk")
+        }
+
+        private fun readDiskChunk(key: String, expectedLen: Int): ByteArray? {
+            val file = diskFileFor(key) ?: return null
+            if (!file.isFile || file.length() != expectedLen.toLong()) return null
+            return runCatching {
+                file.setLastModified(System.currentTimeMillis())
+                file.readBytes().takeIf { it.size == expectedLen }
+            }.getOrNull()
+        }
+
+        private fun writeDiskChunk(key: String, bytes: ByteArray) {
+            val dir = diskCacheDir ?: return
+            val target = diskFileFor(key) ?: return
+            diskExecutor.execute {
+                runCatching {
+                    if (!dir.exists()) dir.mkdirs()
+                    val tmp = File(dir, "${target.name}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                    if (diskWriteCounter.incrementAndGet() % 16 == 0) {
+                        trimDiskCache(dir)
+                    }
+                }
+            }
+        }
+
+        private fun trimDiskCache(dir: File) {
+            val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".chk") } ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= DISK_CACHE_MAX_BYTES) return
+            val byOldest = files.sortedBy { it.lastModified() }
+            for (f in byOldest) {
+                if (total <= (DISK_CACHE_MAX_BYTES * 8L) / 10L) break
+                val len = f.length()
+                if (f.delete()) total -= len
+            }
         }
 
         private fun blockStart(idx: Int): Long {
@@ -330,6 +433,14 @@ internal class GooglevideoRangedDataSource(
             val prefix = "${buildCacheKey(uri)}#"
             val snapshot = ChunkCache.snapshot()
             snapshot.keys.filter { it.startsWith(prefix) }.forEach { ChunkCache.remove(it) }
+            diskExecutor.execute {
+                val safePrefix = prefix.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                runCatching {
+                    diskCacheDir?.listFiles()
+                        ?.filter { it.name.startsWith(safePrefix) }
+                        ?.forEach { it.delete() }
+                }
+            }
         }
 
         fun warmFirstBlockAsync(
@@ -345,10 +456,18 @@ internal class GooglevideoRangedDataSource(
             val clen = totalLength ?: uri.getQueryParameter("clen")?.toLongOrNull() ?: return
             if (!host.endsWith(".googlevideo.com") || !path.contains("videoplayback") || clen <= 0L) return
 
-            val key = "${buildCacheKey(uri)}#0"
+            val baseKey = buildCacheKey(uri)
+            nextPrefetchCacheKey.set(baseKey)
+            cancelStalePrefetches(keepPrefixes = setOfNotNull(activeTrackCacheKey.get(), baseKey))
+            val key = "$baseKey#0"
             if (ChunkCache.get(key) != null || inFlight.containsKey(key)) return
 
             val end = blockEndInclusive(0, clen)
+            val expectedLen = (end + 1L).toInt()
+            readDiskChunk(key, expectedLen)?.let { diskBytes ->
+                ChunkCache.put(key, diskBytes)
+                return
+            }
             val future = CompletableFuture<ByteArray>()
             if (inFlight.putIfAbsent(key, future) != null) return
 
@@ -366,11 +485,14 @@ internal class GooglevideoRangedDataSource(
                             builder.header(k, v)
                         }
                     }
-                    okHttpClient.newCall(builder.build()).execute().use { resp ->
+                    val call = okHttpClient.newCall(builder.build())
+                    inFlightCalls[key] = call
+                    call.execute().use { resp ->
                         if (resp.isSuccessful) {
                             val bytes = resp.body?.bytes()
-                            if (bytes != null && bytes.isNotEmpty()) {
+                            if (bytes != null && bytes.size == expectedLen) {
                                 ChunkCache.put(key, bytes)
+                                writeDiskChunk(key, bytes)
                                 future.complete(bytes)
                                 return@execute
                             }
@@ -380,6 +502,7 @@ internal class GooglevideoRangedDataSource(
                 } catch (t: Throwable) {
                     future.completeExceptionally(t)
                 } finally {
+                    inFlightCalls.remove(key)
                     inFlight.remove(key, future)
                 }
             }

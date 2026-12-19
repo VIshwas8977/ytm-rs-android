@@ -4,13 +4,14 @@
   <p><strong>Native Android YouTube Music client powered by Rust <code>ytm-core</code>, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.19/ytm-rs-v0.4.2-android.19-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk"><strong>Direct Download APK (v0.4.2-android.18)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.19/ytm-rs-v0.4.2-android.19-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.19)</strong></a> ·
+    <a href="CHANGELOG.md">Changelog</a> ·
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest">Release Notes</a> ·
     <a href="#features">Features</a> ·
     <a href="#building-from-source">Build from Source</a>
@@ -21,25 +22,25 @@
 
 ## Releases (Android APK)
 
-Prebuilt Android APKs (`arm64-v8a`, Android 8.0+ / API 26+):
+Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 
-### Latest: [`v0.4.2-android.18`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.18)
-- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.18-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk)
-- **Highlights:** Resets Search query, suggestions, and results when switching away from the Search tab, automatic silent **update check on every cold boot** with an in-app **Update now** prompt & progress bar, direct APK asset links in README, live type-ahead YouTube Music search suggestions, clickable artist name on Now Playing, Settings toggle between the 3D CD carousel and YTM recommendations Home, HLS playback/download fallbacks, strict chunk validation, emoji/SAF-safe offline downloads, and the v12 CD carousel crash fix.
+### Latest: [`v0.4.2-android.19`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.19)
+- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.19-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.19/ytm-rs-v0.4.2-android.19-arm64-release.apk)
+- **Highlights:** Signed R8-minified & resource-shrunk release build, 200 MB on-disk LRU audio chunk cache + prefetch cancellation, cached song gradient palettes + shared Coil cache & sized thumbnails, offline Library playlists cache, opt-in **Restore last song on launch** toggle, embedded metadata & cover art tagging (`lofty`) on offline downloads, resumable playlist download queue, scrubbed in-app debug log export, and extracted `SearchScreen.kt` / `UpdatePromptDialog.kt`. See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 > **Install note:** Tap the direct `.apk` asset link above and open it on your Android (`arm64-v8a`) phone. Future versions prompt automatically on cold boot (or check manually in **Settings → App updates**).
 
 ## Features
 
 - **Home 3D CD Carousel (or YTM Recommendations):** Smoked Acrylic 3D CD-case shelf for your selected playlists with 120Hz spring physics, bottom scrubber, add/reorder management, and a bottom-left Play button — toggleable in Settings to YouTube Music's Speed Dial / Song Mixes / recommendations feed.
-- **Instant Search & Navigation:** Live type-ahead query suggestions and direct song/album/artist matches before hitting Search, plus clickable artist names on Now Playing.
-- **Offline Downloads:** Download single songs (saved under `<Destination>/<Artist>/`) or full playlists (saved under `<Destination>/<Playlist>/`) with parallel byte-range downloads and automatic `iOS Producer` / HLS itag 234 fallbacks. Downloaded playlists play offline automatically and fall back to streaming when not downloaded.
-- **Library & YouTube Music Menus:** Playlists, Liked Songs, Albums, Artists, and **Downloads** (`Artists` / `Playlists` / `Songs`), plus YouTube Music–style Song & Playlist three-dot bottom sheets (credits, mix radio, sorting, Speed dial pins, queue actions).
-- **120Hz Synced Lyrics & Playback:** Foreground `MediaSessionService` with notification and lock-screen controls, chunked `&range=` streaming with HLS fallback, dynamic song-reactive background gradients, high-res artwork, Apple Music–style word/character-synced lyrics, Google WebView sign-in, and zero-telemetry Settings.
+- **Instant Search & Navigation:** Live type-ahead query suggestions and direct song/album/artist matches before hitting Search, fresh Search state when returning, and clickable artist names on Now Playing.
+- **Offline Downloads:** Download single songs (saved under `<Destination>/<Artist>/`) or full playlists (saved under `<Destination>/<Playlist>/`) with parallel byte-range downloads, embedded title/artist/album/cover metadata tags, resumable queue persistence, and automatic `iOS Producer` / HLS itag 234 fallbacks.
+- **Library & YouTube Music Menus:** Offline-cached Playlists, Liked Songs, Albums, Artists, and **Downloads** (`Artists` / `Playlists` / `Songs`), plus YouTube Music–style Song & Playlist three-dot bottom sheets.
+- **120Hz Synced Lyrics & Playback:** Foreground `MediaSessionService`, 200 MB disk audio chunk cache + HLS fallback, cached dynamic song-reactive gradients, Apple Music–style word/character-synced lyrics, Google WebView sign-in, and zero-telemetry Settings with scrubbed diagnostics export.
 
 ## Project Structure
 
-- `ytm-core/` — Headless Rust core library (`ytmapi`, `ytm`, `innertube`, `webmusic`, QuickJS/`yt-dlp/ejs` solver, `lyrics`, `hls`).
+- `ytm-core/` — Headless Rust core library (`ytmapi`, `ytm`, `innertube`, `webmusic`, QuickJS/`yt-dlp/ejs` solver, `lyrics`, `hls`, `lofty` tagging).
 - `ytm-android-bindings/` — UniFFI Rust crate compiled to `libytm_android_bindings.so` (`arm64-v8a`).
 - `android/` — Native Kotlin, Jetpack Compose, Material 3, and Media3 ExoPlayer Android project (`minSdk 26`, `compileSdk 36`).
 - `assets/ejs/` & `locales/` — Embedded EJS solver scripts and fluent localization assets required by `ytm-core`.
@@ -56,8 +57,8 @@ target/debug/uniffi-bindgen generate --library target/debug/ytm_android_bindings
 # 2. Build arm64-v8a Rust native library
 cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p ytm-android-bindings
 
-# 3. Build Android Debug APK
-cd android && ./gradlew assembleDebug
+# 3. Build Android Release APK (R8-minified)
+cd android && ./gradlew assembleRelease
 ```
 
 ## License

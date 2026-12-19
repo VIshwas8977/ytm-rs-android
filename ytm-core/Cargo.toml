@@ -16,6 +16,7 @@ windows-vault = ["dep:windows"]
 turnstile = []
 desktop-audio = []
 desktop-codecs = ["dep:lofty"]
+tagging = ["dep:lofty"]
 desktop-tests = []
 
 [dependencies]

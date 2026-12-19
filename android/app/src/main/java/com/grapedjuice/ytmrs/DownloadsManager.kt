@@ -103,6 +103,7 @@ data class DownloadsSnapshot(
  */
 object DownloadsStore {
     private const val INDEX_FILE_NAME = "downloads_index.json"
+    private const val PENDING_PLAYLIST_FILE = "pending_playlist_download.json"
     private const val DEFAULT_SUBDIR = "ytm-rs"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -190,6 +191,27 @@ object DownloadsStore {
         currentActiveJob = null
         synchronized(indexLock) {
             publishSnapshotLocked(activeJob = null, downloadingIds = emptySet())
+        }
+    }
+
+    fun hasPendingPlaylistDownload(context: Context): Boolean {
+        return File(context.applicationContext.filesDir, PENDING_PLAYLIST_FILE).isFile
+    }
+
+    fun resumePendingPlaylistDownload(
+        context: Context,
+        bridge: YtmBridge,
+        settings: AppSettings,
+        onStatus: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val pending = loadPendingPlaylist(context.applicationContext) ?: return
+        enqueuePlaylistDownload(context, bridge, pending, settings, onStatus, onError)
+    }
+
+    fun clearPendingPlaylist(context: Context) {
+        runCatching {
+            File(context.applicationContext.filesDir, PENDING_PLAYLIST_FILE).delete()
         }
     }
 
@@ -309,6 +331,7 @@ object DownloadsStore {
                     val firstError = AtomicReference<Throwable?>(null)
                     val cachedSafFolder = resolveSafFolderOnce(app, settings.downloadTreeUri, playlistFolder)
                     val safWriteLock = Any()
+                    savePendingPlaylist(app, detail, distinctTracks)
 
                     synchronized(indexLock) {
                         publishSnapshotLocked(
@@ -451,8 +474,10 @@ object DownloadsStore {
                     }
 
                     if (failedCount == 0) {
+                        clearPendingPlaylist(app)
                         onStatus("Downloaded \"$playlistTitle\" (${savedIds.size} tracks)")
                     } else if (savedIds.isNotEmpty()) {
+                        clearPendingPlaylist(app)
                         onStatus("Downloaded ${savedIds.size}/${distinctTracks.size} tracks ($failedCount failed)")
                     } else {
                         val reason = firstError.get()?.let { e -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName }
@@ -629,6 +654,18 @@ object DownloadsStore {
             val fallbackBase = "track_${sanitizeId(track.id)}"
             val fileBaseName = sanitizeName(track.title.ifBlank { track.id }, fallback = fallbackBase)
             val fileName = "$fileBaseName.$ext"
+            runCatching {
+                val coverUrl = highResArtworkUrl(track.thumbnailUrl, 600) ?: track.thumbnailUrl
+                bridge.tagAudioFile(
+                    sourceFileForCopy.absolutePath,
+                    track.title,
+                    track.artists,
+                    track.album,
+                    coverUrl,
+                )
+            }.onFailure { e ->
+                android.util.Log.w("ytm-rs", "Tagging skipped for ${track.id}: ${e.message}")
+            }
             val writtenUri = writeToDestination(
                 context = context,
                 sourceFile = sourceFileForCopy,
@@ -1038,5 +1075,93 @@ object DownloadsStore {
         root.put("tracks", tracksArr)
         root.put("playlists", playlistsArr)
         File(context.filesDir, INDEX_FILE_NAME).writeText(root.toString())
+    }
+
+    private fun savePendingPlaylist(
+        context: Context,
+        detail: CollectionDetailInfo,
+        tracks: List<TrackItem>,
+    ) {
+        runCatching {
+            val arr = JSONArray()
+            tracks.forEach { t ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artists", t.artists)
+                        put("artistId", t.artistId ?: "")
+                        put("album", t.album ?: "")
+                        put("albumId", t.albumId ?: "")
+                        if (t.durationSecs != null) put("durationSecs", t.durationSecs!!.toInt())
+                        put("thumbnailUrl", t.thumbnailUrl ?: "")
+                        put("isExplicit", t.isExplicit)
+                        put("isVideo", t.isVideo)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("id", detail.id)
+                put("isAlbum", detail.isAlbum)
+                put("title", detail.title)
+                put("subtitle", detail.subtitle)
+                put("artists", detail.artists)
+                put("thumbnailUrl", detail.thumbnailUrl ?: "")
+                put("tracks", arr)
+            }
+            File(context.filesDir, PENDING_PLAYLIST_FILE).writeText(root.toString())
+        }
+    }
+
+    private fun loadPendingPlaylist(context: Context): CollectionDetailInfo? {
+        val file = File(context.filesDir, PENDING_PLAYLIST_FILE)
+        if (!file.isFile) return null
+        return runCatching {
+            val root = JSONObject(file.readText())
+            val arr = root.optJSONArray("tracks") ?: JSONArray()
+            val tracks = buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    add(
+                        CollectionTrackItem(
+                            track = TrackItem(
+                                id = id,
+                                title = o.optString("title"),
+                                artists = o.optString("artists"),
+                                artistId = o.optString("artistId").takeIf { it.isNotBlank() },
+                                album = o.optString("album").takeIf { it.isNotBlank() },
+                                albumId = o.optString("albumId").takeIf { it.isNotBlank() },
+                                durationSecs = if (o.has("durationSecs") && !o.isNull("durationSecs")) {
+                                    o.optInt("durationSecs").takeIf { it >= 0 }?.toUInt()
+                                } else null,
+                                plays = null,
+                                thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                                isExplicit = o.optBoolean("isExplicit", false),
+                                isVideo = o.optBoolean("isVideo", false),
+                            ),
+                            setId = null,
+                        )
+                    )
+                }
+            }
+            if (tracks.isEmpty()) return@runCatching null
+            CollectionDetailInfo(
+                id = root.getString("id"),
+                isAlbum = root.optBoolean("isAlbum", false),
+                saveId = null,
+                mixId = null,
+                title = root.optString("title", "Playlist"),
+                subtitle = root.optString("subtitle"),
+                artists = root.optString("artists"),
+                description = null,
+                thumbnailUrl = root.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                count = tracks.size.toULong(),
+                owned = false,
+                sorts = emptyList(),
+                tracks = tracks,
+                continuation = null,
+            )
+        }.getOrNull()
     }
 }

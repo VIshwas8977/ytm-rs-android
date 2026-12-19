@@ -11,8 +11,8 @@ android {
         applicationId = "com.grapedjuice.ytmrs"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.4.2-android.18"
+        versionCode = 19
+        versionName = "0.4.2-android.19"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -21,7 +21,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Keep the existing signing key so phones on v0.4.2-android.18 upgrade cleanly via OTA.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

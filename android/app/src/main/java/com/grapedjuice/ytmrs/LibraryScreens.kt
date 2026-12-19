@@ -806,7 +806,7 @@ fun LibraryTrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = track.thumbnailUrl,
+            model = rememberSizedImageRequest(track.thumbnailUrl, 144),
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -904,7 +904,7 @@ internal fun CardListRow(card: CardItem, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = card.thumbnailUrl,
+            model = rememberSizedImageRequest(card.thumbnailUrl, 420),
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -943,7 +943,7 @@ internal fun CompactCardTile(card: CardItem, onClick: () -> Unit) {
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = card.thumbnailUrl,
+            model = rememberSizedImageRequest(card.thumbnailUrl, 420),
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -1724,7 +1724,7 @@ private fun DownloadedSongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = track.thumbnailUrl,
+            model = rememberSizedImageRequest(track.thumbnailUrl, 144),
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier

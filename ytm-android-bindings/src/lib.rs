@@ -622,6 +622,24 @@ impl YtmBridge {
         Ok(stream_info_from(s))
     }
 
+    pub fn tag_audio_file(
+        &self,
+        path: String,
+        title: String,
+        artist: String,
+        album: Option<String>,
+        thumbnail_url: Option<String>,
+    ) -> Result<(), YtmError> {
+        self.rt.block_on(self.client.tag_audio_file(
+            std::path::Path::new(&path),
+            &title,
+            &artist,
+            album.as_deref(),
+            thumbnail_url.as_deref(),
+        ))?;
+        Ok(())
+    }
+
     pub fn apply_settings(&self, settings: ClientSettingsInput) {
         self.client.update_settings(ytm_core::client::ClientSettings {
             private_mode: settings.private_mode,

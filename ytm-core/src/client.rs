@@ -807,6 +807,106 @@ impl YtmClient {
         })
     }
 
+    /// Writes title, artist, album, and optional front cover artwork metadata tags into a
+    /// downloaded `.m4a` / `.aac` / `.opus` / `.flac` file. Best-effort for cover art.
+    #[cfg(feature = "tagging")]
+    pub async fn tag_audio_file(
+        &self,
+        path: &std::path::Path,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        thumbnail_url: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let cover_bytes = if let Some(url) = thumbnail_url.filter(|u| !u.trim().is_empty()) {
+            let http = self.http();
+            match http
+                .get(url)
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    let ctype = resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("image/jpeg")
+                        .to_owned();
+                    resp.bytes().await.ok().map(|b| (b.to_vec(), ctype))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let path = path.to_path_buf();
+        let title = title.to_owned();
+        let artist = artist.to_owned();
+        let album = album.map(str::to_owned);
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            use lofty::config::WriteOptions;
+            use lofty::file::TaggedFileExt;
+            use lofty::picture::{MimeType, Picture, PictureType};
+            use lofty::probe::Probe;
+            use lofty::tag::{Accessor, Tag, TagExt};
+
+            let mut tagged = Probe::open(&path)?.read()?;
+            let tag_type = tagged.primary_tag_type();
+            if tagged.primary_tag().is_none() {
+                tagged.insert_tag(Tag::new(tag_type));
+            }
+            let tag = tagged
+                .primary_tag_mut()
+                .ok_or_else(|| anyhow::anyhow!("no writable tag container for file"))?;
+            if !title.is_empty() {
+                tag.set_title(title);
+            }
+            if !artist.is_empty() {
+                tag.set_artist(artist);
+            }
+            if let Some(alb) = album.filter(|a| !a.is_empty()) {
+                tag.set_album(alb);
+            }
+            if let Some((bytes, ctype)) = cover_bytes
+                && !bytes.is_empty()
+            {
+                let mime = if ctype.contains("png") {
+                    MimeType::Png
+                } else if ctype.contains("webp") {
+                    // MP4/ID3 readers handle JPEG far more reliably than WebP; skip if unknown.
+                    MimeType::Unknown("image/webp".into())
+                } else {
+                    MimeType::Jpeg
+                };
+                if !matches!(mime, MimeType::Unknown(_)) {
+                    let pic = Picture::unchecked(bytes)
+                        .pic_type(PictureType::CoverFront)
+                        .mime_type(mime)
+                        .build();
+                    tag.push_picture(pic);
+                }
+            }
+            tag.save_to_path(&path, WriteOptions::default())?;
+            Ok(())
+        })
+        .await??;
+        Ok(())
+    }
+
+    #[cfg(not(feature = "tagging"))]
+    pub async fn tag_audio_file(
+        &self,
+        _path: &std::path::Path,
+        _title: &str,
+        _artist: &str,
+        _album: Option<&str>,
+        _thumbnail_url: Option<&str>,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     async fn resolve_stream_with_want(
         &self,
         video_id: &str,

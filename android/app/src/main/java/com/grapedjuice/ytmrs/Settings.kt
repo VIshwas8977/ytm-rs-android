@@ -30,6 +30,7 @@ data class AppSettings(
     val lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
     val amoledBlack: Boolean = false,
     val homeRecommendationsFeed: Boolean = false,
+    val restoreLastTrackOnLaunch: Boolean = false,
     val downloadTreeUri: String? = null,
     val downloadFolderLabel: String = "App Music / ytm-rs",
     val downloadFormat: DownloadAudioFormat = DownloadAudioFormat.FLAC_OR_AAC,
@@ -95,6 +96,7 @@ internal class AppSettingsStore(context: Context) {
             lyricsSize = lyricsSize,
             amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
             homeRecommendationsFeed = prefs.getBoolean(KEY_HOME_RECOMMENDATIONS_FEED, false),
+            restoreLastTrackOnLaunch = prefs.getBoolean(KEY_RESTORE_LAST_TRACK, false),
             downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, null),
             downloadFolderLabel = prefs.getString(KEY_DOWNLOAD_FOLDER_LABEL, "App Music / ytm-rs")
                 ?: "App Music / ytm-rs",
@@ -117,6 +119,7 @@ internal class AppSettingsStore(context: Context) {
             .putString(KEY_LYRICS_SIZE, settings.lyricsSize.name)
             .putBoolean(KEY_AMOLED_BLACK, settings.amoledBlack)
             .putBoolean(KEY_HOME_RECOMMENDATIONS_FEED, settings.homeRecommendationsFeed)
+            .putBoolean(KEY_RESTORE_LAST_TRACK, settings.restoreLastTrackOnLaunch)
             .putString(KEY_DOWNLOAD_TREE_URI, settings.downloadTreeUri)
             .putString(KEY_DOWNLOAD_FOLDER_LABEL, settings.downloadFolderLabel)
             .putString(KEY_DOWNLOAD_FORMAT, settings.downloadFormat.name)
@@ -138,6 +141,7 @@ internal class AppSettingsStore(context: Context) {
         private const val KEY_LYRICS_SIZE = "lyrics_size"
         private const val KEY_AMOLED_BLACK = "amoled_black"
         private const val KEY_HOME_RECOMMENDATIONS_FEED = "home_recommendations_feed"
+        private const val KEY_RESTORE_LAST_TRACK = "restore_last_track_on_launch"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
         private const val KEY_DOWNLOAD_FOLDER_LABEL = "download_folder_label"
         private const val KEY_DOWNLOAD_FORMAT = "download_format"

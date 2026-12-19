@@ -297,6 +297,30 @@ class MainViewModel(
         PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
 
+        // Show cached Library playlists immediately (including offline / before refresh).
+        val cachedPlaylists = LocalPersistence.loadCachedPlaylists(application)
+        if (cachedPlaylists.isNotEmpty()) {
+            _state.update {
+                it.copy(
+                    playlistsState = LibrarySectionState(loaded = false, data = cachedPlaylists)
+                )
+            }
+        }
+
+        // Opt-in last-track restore (off by default so closing stops playback cleanly).
+        if (initialSettings.restoreLastTrackOnLaunch) {
+            val savedPlayback = LocalPersistence.loadLastTrack(application)
+            if (savedPlayback != null) {
+                _positionMs.value = savedPlayback.positionMs
+                _state.update {
+                    it.copy(
+                        currentTrack = savedPlayback.track,
+                        durationMs = (savedPlayback.track.durationSecs?.toLong() ?: 0L) * 1000L,
+                    )
+                }
+            }
+        }
+
         viewModelScope.launch(Dispatchers.Main) {
             runCatching { awaitController() }
         }
@@ -337,14 +361,22 @@ class MainViewModel(
         }
 
         viewModelScope.launch {
+            var tick = 0
             while (true) {
                 delay(350)
                 val mc = controller
                 if (mc != null && (mc.isPlaying || mc.playbackState == Player.STATE_READY)) {
-                    _positionMs.value = mc.currentPosition.coerceAtLeast(0L)
+                    val pos = mc.currentPosition.coerceAtLeast(0L)
+                    _positionMs.value = pos
                     val dur = mc.duration
                     if (dur > _state.value.durationMs) {
                         _state.update { it.copy(durationMs = dur) }
+                    }
+                    tick += 1
+                    if (_state.value.settings.restoreLastTrackOnLaunch && tick % 14 == 0) {
+                        _state.value.currentTrack?.let { t ->
+                            LocalPersistence.saveLastTrack(application, t, pos)
+                        }
                     }
                 }
             }
@@ -1012,6 +1044,7 @@ class MainViewModel(
                 viewModelScope.launch {
                     runCatching { withContext(Dispatchers.IO) { bridge.savedPlaylists() } }
                         .onSuccess { items ->
+                            LocalPersistence.saveCachedPlaylists(application, items)
                             val byId = items.associateBy { it.id }
                             _state.update { cur ->
                                 val syncedDeck = cur.homeCdDeck.map { cd ->
@@ -1166,6 +1199,7 @@ class MainViewModel(
 
     fun cancelActiveDownload() {
         DownloadsStore.cancelActiveDownload()
+        DownloadsStore.clearPendingPlaylist(application)
         _state.update { it.copy(statusNote = "Download cancelled") }
     }
 
@@ -1451,7 +1485,7 @@ class MainViewModel(
             return
         }
         val primaryName = track.artists
-            .split(",", "&", "•", "·")
+            .split(",", "&", "â€¢", "Â·")
             .firstOrNull { it.isNotBlank() }
             ?.trim()
             ?: return
@@ -1994,6 +2028,9 @@ class MainViewModel(
                 bridge.clearCaches()
                 ResolvedStreamCache.clear()
                 StreamHeaderRegistry.clear()
+                GooglevideoRangedDataSource.clearAllCaches()
+                clearSongPaletteCache()
+                LocalPersistence.clearCachedPlaylists(application)
                 runCatching {
                     val loader = application.imageLoader
                     loader.memoryCache?.clear()
@@ -2392,119 +2429,13 @@ fun YtmScreen(
     }
 
     if (state.showUpdatePrompt) {
-        val release = state.updateState.availableUpdate
-        if (release != null) {
-            val uState = state.updateState
-            val installedVer = remember(appContext) { AppUpdater.installedVersionName(appContext) }
-            val progressFrac = if (uState.totalBytes > 0L) {
-                (uState.bytesRead.toFloat() / uState.totalBytes.toFloat()).coerceIn(0f, 1f)
-            } else null
-            val notesPreview = remember(release.notes) {
-                release.notes
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() && !it.startsWith("## ") }
-                    .take(5)
-                    .joinToString("\n")
-            }
-            AlertDialog(
-                onDismissRequest = viewModel::dismissUpdatePrompt,
-                containerColor = YtmPalette.SurfaceElevated,
-                titleContentColor = YtmPalette.TextPrimary,
-                textContentColor = YtmPalette.TextSecondary,
-                title = { Text("Update available (${release.tagName})") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "You have v$installedVer installed. Update directly to ${release.tagName}?",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = YtmPalette.TextPrimary,
-                        )
-                        if (notesPreview.isNotBlank() && !uState.isDownloading) {
-                            Text(
-                                text = notesPreview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = YtmPalette.TextSecondary,
-                                maxLines = 6,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (uState.isDownloading) {
-                            if (progressFrac != null) {
-                                LinearProgressIndicator(
-                                    progress = { progressFrac },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = Color.White,
-                                    trackColor = YtmPalette.GlassChip,
-                                )
-                                val pct = (progressFrac * 100f).toInt()
-                                val readMb = String.format("%.1f", uState.bytesRead / (1024f * 1024f))
-                                val totalMb = String.format("%.1f", uState.totalBytes / (1024f * 1024f))
-                                Text(
-                                    text = "Downloading update… $pct% ($readMb / $totalMb MB)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = Color.White,
-                                    trackColor = YtmPalette.GlassChip,
-                                )
-                                Text("Downloading update…", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        if (uState.needsInstallPermission) {
-                            Text(
-                                text = "Allow \"Install unknown apps\" for ytm-rs, then tap Install.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = YtmPalette.CoralAccent,
-                            )
-                        }
-                        uState.error?.let { err ->
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = YtmPalette.CoralAccent,
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    when {
-                        uState.downloadedApkPath != null -> {
-                            Button(
-                                onClick = viewModel::installDownloadedUpdate,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White,
-                                    contentColor = YtmPalette.CanvasBase,
-                                ),
-                            ) {
-                                Text("Install")
-                            }
-                        }
-                        uState.isDownloading -> {
-                            Button(onClick = {}, enabled = false) {
-                                Text("Downloading…")
-                            }
-                        }
-                        else -> {
-                            Button(
-                                onClick = viewModel::downloadAppUpdate,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White,
-                                    contentColor = YtmPalette.CanvasBase,
-                                ),
-                            ) {
-                                Text("Update now")
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = viewModel::dismissUpdatePrompt) {
-                        Text(if (uState.isDownloading) "Hide" else "Later", color = YtmPalette.TextSecondary)
-                    }
-                },
+        state.updateState.availableUpdate?.let { release ->
+            UpdatePromptDialog(
+                release = release,
+                updateState = state.updateState,
+                onDismiss = viewModel::dismissUpdatePrompt,
+                onDownload = viewModel::downloadAppUpdate,
+                onInstall = viewModel::installDownloadedUpdate,
             )
         }
     }
@@ -2550,7 +2481,7 @@ fun YtmScreen(
 
     state.addToPlaylistTrack?.let { track ->
         AddToPlaylistDialog(
-            headerLabel = "${track.title} — ${track.artists}",
+            headerLabel = "${track.title} â€” ${track.artists}",
             playlists = state.playlistsState.data.orEmpty(),
             isLoading = state.playlistsState.isLoading,
             onDismiss = viewModel::dismissAddToPlaylist,
@@ -2642,7 +2573,7 @@ fun YtmScreen(
             onShare = {
                 sharePlainText(
                     appContext,
-                    "${track.title} — ${track.artists}",
+                    "${track.title} â€” ${track.artists}",
                     "https://music.youtube.com/watch?v=${track.id}",
                 )
             },
@@ -3183,9 +3114,9 @@ fun YtmScreen(
                                 suggestions != null &&
                                 (suggestions.queries.isNotEmpty() || suggestions.hits.isNotEmpty())
 
-                            if (showingSuggestions && suggestions != null) {
+                            if (showingSuggestions) {
                                 SearchSuggestionsList(
-                                    suggestions = suggestions,
+                                    suggestions = checkNotNull(suggestions),
                                     onQueryClick = { q ->
                                         keyboard?.hide()
                                         viewModel.selectSuggestionQuery(q)
@@ -3219,10 +3150,6 @@ fun YtmScreen(
                                     response = res,
                                     currentTrackId = state.currentTrack?.id,
                                     onPlayTrack = viewModel::playTrack,
-                                    onPlayNext = viewModel::playNext,
-                                    onAddToQueue = viewModel::addToQueue,
-                                    onLikeTrack = { track -> viewModel.setTrackLike(track, true) },
-                                    onAddToPlaylist = viewModel::openAddToPlaylist,
                                     onOpenCard = viewModel::openCard,
                                     onSelectFilter = viewModel::selectSearchFilter,
                                     onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
@@ -3640,359 +3567,6 @@ private fun formatSecs(totalSecs: Long): String {
     return "%d:%02d".format(m, rem)
 }
 
-@Composable
-private fun SearchSuggestionsList(
-    suggestions: SearchSuggestionsInfo,
-    onQueryClick: (String) -> Unit,
-    onFillQuery: (String) -> Unit,
-    onHitClick: (CardItem) -> Unit,
-    onOpenSongMenu: (TrackItem) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp),
-    ) {
-        // Put top 2 query suggestions first, then direct song/album/artist hits, then remaining queries (YTM layout)
-        val topQueries = suggestions.queries.take(2)
-        val restQueries = suggestions.queries.drop(2)
-
-        itemsIndexed(
-            items = topQueries,
-            key = { idx, item -> "sq_top_${idx}_${item.text}" },
-        ) { _, item ->
-            SuggestionQueryRow(
-                item = item,
-                onClick = { onQueryClick(item.text) },
-                onFill = { onFillQuery(item.text) },
-            )
-        }
-
-        itemsIndexed(
-            items = suggestions.hits,
-            key = { idx, card -> "sq_hit_${idx}_${card.kind}_${card.id}" },
-        ) { _, card ->
-            SuggestionHitRow(
-                card = card,
-                onClick = { onHitClick(card) },
-                onOpenSongMenu = onOpenSongMenu,
-            )
-        }
-
-        itemsIndexed(
-            items = restQueries,
-            key = { idx, item -> "sq_rest_${idx}_${item.text}" },
-        ) { _, item ->
-            SuggestionQueryRow(
-                item = item,
-                onClick = { onQueryClick(item.text) },
-                onFill = { onFillQuery(item.text) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SuggestionQueryRow(
-    item: SearchSuggestionItem,
-    onClick: () -> Unit,
-    onFill: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = if (item.isHistory) Icons.Default.History else Icons.Default.Search,
-            contentDescription = null,
-            tint = YtmPalette.TextSecondary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(18.dp))
-        Text(
-            text = item.text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = YtmPalette.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = onFill) {
-            Icon(
-                imageVector = Icons.Default.NorthWest,
-                contentDescription = "Fill search",
-                tint = YtmPalette.TextSecondary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SuggestionHitRow(
-    card: CardItem,
-    onClick: () -> Unit,
-    onOpenSongMenu: (TrackItem) -> Unit,
-) {
-    val thumbShape = if (card.isRound || card.kind == CardKind.ARTIST) CircleShape else RoundedCornerShape(6.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = card.thumbnailUrl,
-            contentDescription = card.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(thumbShape)
-                .background(YtmPalette.SurfaceElevated),
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = card.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = YtmPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (card.subtitle.isNotBlank()) {
-                Text(
-                    text = card.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = YtmPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        val song = card.song
-        if (song != null) {
-            IconButton(onClick = { onOpenSongMenu(song) }) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Song options",
-                    tint = YtmPalette.TextSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        } else {
-            Spacer(Modifier.width(12.dp))
-        }
-    }
-}
-
-private val SEARCH_FILTER_CHIPS = listOf(
-    SearchFilterValue.EVERYTHING to "Everything",
-    SearchFilterValue.SONGS to "Songs",
-    SearchFilterValue.ALBUMS to "Albums",
-    SearchFilterValue.ARTISTS to "Artists",
-    SearchFilterValue.PLAYLISTS to "Playlists",
-    SearchFilterValue.COMMUNITY to "Community playlists",
-)
-
-private fun SearchResponseInfo.isEmptyFor(filter: SearchFilterValue): Boolean = when (filter) {
-    SearchFilterValue.EVERYTHING -> {
-        top == null &&
-            tracks.isEmpty() &&
-            albums.isEmpty() &&
-            artists.isEmpty() &&
-            playlists.isEmpty() &&
-            community.isEmpty()
-    }
-    SearchFilterValue.SONGS -> tracks.isEmpty()
-    SearchFilterValue.ALBUMS,
-    SearchFilterValue.ARTISTS,
-    SearchFilterValue.PLAYLISTS,
-    SearchFilterValue.COMMUNITY -> cards.isEmpty()
-}
-
-@Composable
-private fun SearchResultsContent(
-    filter: SearchFilterValue,
-    response: SearchResponseInfo,
-    currentTrackId: String?,
-    onPlayTrack: (TrackItem) -> Unit,
-    onPlayNext: (TrackItem) -> Unit,
-    onAddToQueue: (TrackItem) -> Unit,
-    onLikeTrack: (TrackItem) -> Unit,
-    onAddToPlaylist: (TrackItem) -> Unit,
-    onOpenCard: (CardItem) -> Unit,
-    onSelectFilter: (SearchFilterValue) -> Unit,
-    onOpenSongMenu: (TrackItem) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(bottom = 20.dp),
-    ) {
-        if (filter == SearchFilterValue.EVERYTHING) {
-            response.top?.let { topCard ->
-                item(key = "search_top_hdr") {
-                    SearchSectionHeader(title = "Top result", onSeeAll = null)
-                }
-                item(key = "search_top_card") {
-                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                        CardListRow(card = topCard, onClick = { onOpenCard(topCard) })
-                    }
-                }
-            }
-
-            if (response.tracks.isNotEmpty()) {
-                item(key = "search_songs_hdr") {
-                    SearchSectionHeader(
-                        title = "Songs",
-                        onSeeAll = if (response.tracks.size > 5) {
-                            { onSelectFilter(SearchFilterValue.SONGS) }
-                        } else null,
-                    )
-                }
-                itemsIndexed(
-                    response.tracks.take(5),
-                    key = { idx, t -> "top_song_${idx}_${t.id}" },
-                ) { _, track ->
-                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                        LibraryTrackRow(
-                            track = track,
-                            active = currentTrackId == track.id,
-                            onClick = { onPlayTrack(track) },
-                            onMoreClick = { onOpenSongMenu(track) },
-                        )
-                    }
-                }
-            }
-
-            if (response.albums.isNotEmpty()) {
-                item(key = "search_albums_hdr") {
-                    SearchSectionHeader(
-                        title = "Albums",
-                        onSeeAll = { onSelectFilter(SearchFilterValue.ALBUMS) },
-                    )
-                }
-                item(key = "search_albums_row") {
-                    SearchCardCarousel(cards = response.albums, onOpenCard = onOpenCard)
-                }
-            }
-
-            if (response.artists.isNotEmpty()) {
-                item(key = "search_artists_hdr") {
-                    SearchSectionHeader(
-                        title = "Artists",
-                        onSeeAll = { onSelectFilter(SearchFilterValue.ARTISTS) },
-                    )
-                }
-                item(key = "search_artists_row") {
-                    SearchCardCarousel(cards = response.artists, onOpenCard = onOpenCard)
-                }
-            }
-
-            if (response.playlists.isNotEmpty()) {
-                item(key = "search_playlists_hdr") {
-                    SearchSectionHeader(
-                        title = "Playlists",
-                        onSeeAll = { onSelectFilter(SearchFilterValue.PLAYLISTS) },
-                    )
-                }
-                item(key = "search_playlists_row") {
-                    SearchCardCarousel(cards = response.playlists, onOpenCard = onOpenCard)
-                }
-            }
-
-            if (response.community.isNotEmpty()) {
-                item(key = "search_community_hdr") {
-                    SearchSectionHeader(
-                        title = "Community playlists",
-                        onSeeAll = { onSelectFilter(SearchFilterValue.COMMUNITY) },
-                    )
-                }
-                item(key = "search_community_row") {
-                    SearchCardCarousel(cards = response.community, onOpenCard = onOpenCard)
-                }
-            }
-        } else if (filter == SearchFilterValue.SONGS) {
-            itemsIndexed(
-                response.tracks,
-                key = { idx, t -> "song_${idx}_${t.id}" },
-            ) { _, track ->
-                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    LibraryTrackRow(
-                        track = track,
-                        active = currentTrackId == track.id,
-                        onClick = { onPlayTrack(track) },
-                        onMoreClick = { onOpenSongMenu(track) },
-                    )
-                }
-            }
-        } else {
-            itemsIndexed(
-                response.cards,
-                key = { idx, card -> "card_${idx}_${card.kind}_${card.id}" },
-            ) { _, card ->
-                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    CardListRow(card = card, onClick = { onOpenCard(card) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchSectionHeader(
-    title: String,
-    onSeeAll: (() -> Unit)?,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = YtmPalette.TextPrimary,
-        )
-        if (onSeeAll != null) {
-            Text(
-                text = "See all",
-                style = MaterialTheme.typography.labelLarge,
-                color = YtmPalette.TextSecondary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onSeeAll)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SearchCardCarousel(
-    cards: List<CardItem>,
-    onOpenCard: (CardItem) -> Unit,
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        itemsIndexed(
-            cards,
-            key = { idx, card -> "${idx}_${card.kind}_${card.id}" },
-            contentType = { _, _ -> "search_card" },
-        ) { _, card ->
-            CompactCardTile(card = card, onClick = { onOpenCard(card) })
-        }
-    }
-}
 
 internal fun sharePlainText(context: Context, subject: String, text: String) {
     val send = Intent(Intent.ACTION_SEND).apply {

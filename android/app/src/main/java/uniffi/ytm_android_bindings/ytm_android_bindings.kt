@@ -792,6 +792,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -878,6 +880,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_sort_playlist(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_start_mix(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_subscribed_artists(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_tag_audio_file(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_credits(
 ): Short
@@ -1012,6 +1016,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_start_mix(`ptr`: Pointer,`vi
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_subscribed_artists(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_tag_audio_file(`ptr`: Pointer,`path`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`thumbnailUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_track_credits(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_track_rating(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1248,6 +1254,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_subscribed_artists() != 60914.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_tag_audio_file() != 60549.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_track_credits() != 35561.toShort()) {
@@ -1746,6 +1755,8 @@ public interface YtmBridgeInterface {
     fun `startMix`(`videoId`: kotlin.String, `mixId`: kotlin.String?): List<TrackItem>
     
     fun `subscribedArtists`(): List<CardItem>
+    
+    fun `tagAudioFile`(`path`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String?, `thumbnailUrl`: kotlin.String?)
     
     fun `trackCredits`(`videoId`: kotlin.String): List<CreditSectionItem>
     
@@ -2293,6 +2304,18 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     }
     )
     }
+    
+
+    
+    @Throws(YtmException::class)override fun `tagAudioFile`(`path`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String?, `thumbnailUrl`: kotlin.String?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_tag_audio_file(
+        it, FfiConverterString.lower(`path`),FfiConverterString.lower(`title`),FfiConverterString.lower(`artist`),FfiConverterOptionalString.lower(`album`),FfiConverterOptionalString.lower(`thumbnailUrl`),_status)
+}
+    }
+    
     
 
     
