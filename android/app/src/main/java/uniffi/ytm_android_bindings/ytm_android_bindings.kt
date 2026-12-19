@@ -790,6 +790,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -860,6 +862,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_saved_playlists(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_filtered(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_suggestions(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_artist_subscribed(
 ): Short
@@ -991,6 +995,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_saved_playlists(`ptr`: Point
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search_filtered(`ptr`: Pointer,`query`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_search_suggestions(`ptr`: Pointer,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_set_artist_subscribed(`ptr`: Pointer,`channelId`: RustBuffer.ByValue,`subscribed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1218,6 +1224,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_filtered() != 13937.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_search_suggestions() != 5937.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_set_artist_subscribed() != 40050.toShort()) {
@@ -1722,6 +1731,8 @@ public interface YtmBridgeInterface {
     
     fun `searchFiltered`(`query`: kotlin.String, `filter`: SearchFilterValue): SearchResponseInfo
     
+    fun `searchSuggestions`(`input`: kotlin.String): SearchSuggestionsInfo
+    
     fun `setArtistSubscribed`(`channelId`: kotlin.String, `subscribed`: kotlin.Boolean)
     
     fun `setAuthCookies`(`cookieString`: kotlin.String): AccountInfo
@@ -2179,6 +2190,19 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     uniffiRustCallWithError(YtmException) { _status ->
     UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_search_filtered(
         it, FfiConverterString.lower(`query`),FfiConverterTypeSearchFilterValue.lower(`filter`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(YtmException::class)override fun `searchSuggestions`(`input`: kotlin.String): SearchSuggestionsInfo {
+            return FfiConverterTypeSearchSuggestionsInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_search_suggestions(
+        it, FfiConverterString.lower(`input`),_status)
 }
     }
     )
@@ -3147,6 +3171,70 @@ public object FfiConverterTypeSearchResponseInfo: FfiConverterRustBuffer<SearchR
 
 
 
+data class SearchSuggestionItem (
+    var `text`: kotlin.String, 
+    var `isHistory`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchSuggestionItem: FfiConverterRustBuffer<SearchSuggestionItem> {
+    override fun read(buf: ByteBuffer): SearchSuggestionItem {
+        return SearchSuggestionItem(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SearchSuggestionItem) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`isHistory`)
+    )
+
+    override fun write(value: SearchSuggestionItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`isHistory`, buf)
+    }
+}
+
+
+
+data class SearchSuggestionsInfo (
+    var `queries`: List<SearchSuggestionItem>, 
+    var `hits`: List<CardItem>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchSuggestionsInfo: FfiConverterRustBuffer<SearchSuggestionsInfo> {
+    override fun read(buf: ByteBuffer): SearchSuggestionsInfo {
+        return SearchSuggestionsInfo(
+            FfiConverterSequenceTypeSearchSuggestionItem.read(buf),
+            FfiConverterSequenceTypeCardItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SearchSuggestionsInfo) = (
+            FfiConverterSequenceTypeSearchSuggestionItem.allocationSize(value.`queries`) +
+            FfiConverterSequenceTypeCardItem.allocationSize(value.`hits`)
+    )
+
+    override fun write(value: SearchSuggestionsInfo, buf: ByteBuffer) {
+            FfiConverterSequenceTypeSearchSuggestionItem.write(value.`queries`, buf)
+            FfiConverterSequenceTypeCardItem.write(value.`hits`, buf)
+    }
+}
+
+
+
 data class TrackItem (
     var `id`: kotlin.String, 
     var `title`: kotlin.String, 
@@ -3992,6 +4080,34 @@ public object FfiConverterSequenceTypePlaylistSortItem: FfiConverterRustBuffer<L
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePlaylistSortItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSearchSuggestionItem: FfiConverterRustBuffer<List<SearchSuggestionItem>> {
+    override fun read(buf: ByteBuffer): List<SearchSuggestionItem> {
+        val len = buf.getInt()
+        return List<SearchSuggestionItem>(len) {
+            FfiConverterTypeSearchSuggestionItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SearchSuggestionItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSearchSuggestionItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SearchSuggestionItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSearchSuggestionItem.write(it, buf)
         }
     }
 }

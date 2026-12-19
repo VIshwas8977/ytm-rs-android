@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.15)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.16)</strong></a> ·
     <a href="#releases-android-apk">Releases</a> ·
     <a href="#features">Features</a> ·
     <a href="#building-from-source">Build from Source</a>
@@ -26,7 +26,7 @@ Prebuilt Android APKs (`arm64-v8a`, Android 8.0+ / API 26+) are available on the
 
 | Version | Highlights | Direct Download |
 | --- | --- | --- |
-| [**v0.4.2-android.15**](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.15) *(Latest)* | Tapping the artist name on the Now Playing page now opens that artist's page (with automatic artist search fallback when `artistId` is missing); includes v14 Settings toggle for Home CD carousel vs YTM recommendations, v13 HLS fallbacks, strict chunk validation, emoji/SAF-safe downloads, and v12 CD carousel crash fix | [`ytm-rs-v0.4.2-android.15-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.15/ytm-rs-v0.4.2-android.15-arm64-debug.apk) |
+| [**v0.4.2-android.16**](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.16) *(Latest)* | Live type-ahead YouTube Music search suggestions (`music/get_search_suggestions` via `ytm-core`): shows query suggestions with fill-arrow & direct song/album/artist hits (tap to play/open, 3-dot song menu) as you type before hitting Search; includes v15 clickable artist on Now Playing, v14 Home layout toggle, v13 HLS fallbacks & safe downloads, and v12 CD carousel fix | [`ytm-rs-v0.4.2-android.16-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.16/ytm-rs-v0.4.2-android.16-arm64-debug.apk) |
 
 > **Install note:** Download the `.apk` from [Releases](https://github.com/VIshwas8977/ytm-rs-android/releases/latest) and open it on your Android (`arm64-v8a`) phone.
 

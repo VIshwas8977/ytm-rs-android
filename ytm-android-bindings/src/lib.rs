@@ -315,6 +315,34 @@ pub struct SearchResponseInfo {
     pub cards: Vec<CardItem>,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SearchSuggestionItem {
+    pub text: String,
+    pub is_history: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SearchSuggestionsInfo {
+    pub queries: Vec<SearchSuggestionItem>,
+    pub hits: Vec<CardItem>,
+}
+
+impl From<ytm_core::client::SearchSuggestions> for SearchSuggestionsInfo {
+    fn from(s: ytm_core::client::SearchSuggestions) -> Self {
+        Self {
+            queries: s
+                .queries
+                .into_iter()
+                .map(|q| SearchSuggestionItem {
+                    text: q.text,
+                    is_history: q.is_history,
+                })
+                .collect(),
+            hits: s.hits.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 impl From<ytm_core::client::SearchResponse> for SearchResponseInfo {
     fn from(r: ytm_core::client::SearchResponse) -> Self {
         Self {
@@ -541,6 +569,11 @@ impl YtmBridge {
     pub fn search(&self, query: String) -> Result<Vec<TrackItem>, YtmError> {
         let items = self.rt.block_on(self.client.search(&query))?;
         Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn search_suggestions(&self, input: String) -> Result<SearchSuggestionsInfo, YtmError> {
+        let res = self.rt.block_on(self.client.search_suggestions(&input))?;
+        Ok(res.into())
     }
 
     pub fn search_filtered(

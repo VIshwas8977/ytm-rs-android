@@ -42,9 +42,12 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -103,6 +106,8 @@ import uniffi.ytm_android_bindings.PlaylistSortItem
 import uniffi.ytm_android_bindings.ResolvedStreamInfo
 import uniffi.ytm_android_bindings.SearchFilterValue
 import uniffi.ytm_android_bindings.SearchResponseInfo
+import uniffi.ytm_android_bindings.SearchSuggestionItem
+import uniffi.ytm_android_bindings.SearchSuggestionsInfo
 import uniffi.ytm_android_bindings.TrackItem
 import uniffi.ytm_android_bindings.TrackRatingValue
 import uniffi.ytm_android_bindings.YtmBridge
@@ -133,6 +138,8 @@ data class PlayerUiState(
     val isResolvingStream: Boolean = false,
     val results: List<TrackItem> = emptyList(),
     val searchResponse: SearchResponseInfo? = null,
+    val searchSuggestions: SearchSuggestionsInfo? = null,
+    val showSuggestions: Boolean = false,
     val currentTrack: TrackItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -219,6 +226,7 @@ class MainViewModel(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var connectingDeferred: CompletableDeferred<MediaController>? = null
     private var activeTrackList: List<TrackItem> = emptyList()
+    private var suggestJob: kotlinx.coroutines.Job? = null
 
     private val skipCallback: (Int) -> Unit = { delta ->
         skipInActiveList(delta)
@@ -402,7 +410,31 @@ class MainViewModel(
     }
 
     fun updateQuery(query: String) {
-        _state.update { it.copy(query = query) }
+        _state.update {
+            it.copy(
+                query = query,
+                showSuggestions = query.isNotBlank(),
+                searchSuggestions = if (query.isBlank()) null else it.searchSuggestions,
+            )
+        }
+        suggestJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        suggestJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(180L)
+            val res = runCatching {
+                withContext(Dispatchers.IO) { bridge.searchSuggestions(trimmed) }
+            }.getOrNull() ?: return@launch
+            if (_state.value.query.trim() == trimmed && _state.value.showSuggestions) {
+                _state.update { it.copy(searchSuggestions = res) }
+            }
+        }
+    }
+
+    fun selectSuggestionQuery(text: String) {
+        suggestJob?.cancel()
+        _state.update { it.copy(query = text, showSuggestions = false) }
+        search()
     }
 
     fun openLogin() {
@@ -2059,9 +2091,10 @@ class MainViewModel(
     fun search(autoplayFirst: Boolean = false) {
         val q = _state.value.query.trim()
         if (q.isEmpty()) return
+        suggestJob?.cancel()
         val filter = if (autoplayFirst) SearchFilterValue.SONGS else _state.value.searchFilter
         viewModelScope.launch {
-            _state.update { it.copy(isSearching = true, error = null) }
+            _state.update { it.copy(isSearching = true, showSuggestions = false, error = null) }
             try {
                 val res = withContext(Dispatchers.IO) { bridge.searchFiltered(q, filter) }
                 val empty = res.isEmptyFor(filter)
@@ -2991,8 +3024,32 @@ fun YtmScreen(
 
                             val res = state.searchResponse
                             val hasContent = res != null && !res.isEmptyFor(state.searchFilter)
+                            val suggestions = state.searchSuggestions
+                            val showingSuggestions = state.showSuggestions &&
+                                state.query.isNotBlank() &&
+                                suggestions != null &&
+                                (suggestions.queries.isNotEmpty() || suggestions.hits.isNotEmpty())
 
-                            if (!hasContent && !state.isSearching) {
+                            if (showingSuggestions && suggestions != null) {
+                                SearchSuggestionsList(
+                                    suggestions = suggestions,
+                                    onQueryClick = { q ->
+                                        keyboard?.hide()
+                                        viewModel.selectSuggestionQuery(q)
+                                    },
+                                    onFillQuery = { q -> viewModel.updateQuery(q) },
+                                    onHitClick = { card ->
+                                        keyboard?.hide()
+                                        val song = card.song
+                                        if (song != null) {
+                                            viewModel.playTrack(song)
+                                        } else {
+                                            viewModel.openCard(card)
+                                        }
+                                    },
+                                    onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
+                                )
+                            } else if (!hasContent && !state.isSearching) {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
@@ -3428,6 +3485,155 @@ private fun formatSecs(totalSecs: Long): String {
     val m = s / 60
     val rem = s % 60
     return "%d:%02d".format(m, rem)
+}
+
+@Composable
+private fun SearchSuggestionsList(
+    suggestions: SearchSuggestionsInfo,
+    onQueryClick: (String) -> Unit,
+    onFillQuery: (String) -> Unit,
+    onHitClick: (CardItem) -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp),
+    ) {
+        // Put top 2 query suggestions first, then direct song/album/artist hits, then remaining queries (YTM layout)
+        val topQueries = suggestions.queries.take(2)
+        val restQueries = suggestions.queries.drop(2)
+
+        itemsIndexed(
+            items = topQueries,
+            key = { idx, item -> "sq_top_${idx}_${item.text}" },
+        ) { _, item ->
+            SuggestionQueryRow(
+                item = item,
+                onClick = { onQueryClick(item.text) },
+                onFill = { onFillQuery(item.text) },
+            )
+        }
+
+        itemsIndexed(
+            items = suggestions.hits,
+            key = { idx, card -> "sq_hit_${idx}_${card.kind}_${card.id}" },
+        ) { _, card ->
+            SuggestionHitRow(
+                card = card,
+                onClick = { onHitClick(card) },
+                onOpenSongMenu = onOpenSongMenu,
+            )
+        }
+
+        itemsIndexed(
+            items = restQueries,
+            key = { idx, item -> "sq_rest_${idx}_${item.text}" },
+        ) { _, item ->
+            SuggestionQueryRow(
+                item = item,
+                onClick = { onQueryClick(item.text) },
+                onFill = { onFillQuery(item.text) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SuggestionQueryRow(
+    item: SearchSuggestionItem,
+    onClick: () -> Unit,
+    onFill: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (item.isHistory) Icons.Default.History else Icons.Default.Search,
+            contentDescription = null,
+            tint = YtmPalette.TextSecondary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(18.dp))
+        Text(
+            text = item.text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = YtmPalette.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onFill) {
+            Icon(
+                imageVector = Icons.Default.NorthWest,
+                contentDescription = "Fill search",
+                tint = YtmPalette.TextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SuggestionHitRow(
+    card: CardItem,
+    onClick: () -> Unit,
+    onOpenSongMenu: (TrackItem) -> Unit,
+) {
+    val thumbShape = if (card.isRound || card.kind == CardKind.ARTIST) CircleShape else RoundedCornerShape(6.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = card.thumbnailUrl,
+            contentDescription = card.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(thumbShape)
+                .background(YtmPalette.SurfaceElevated),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = YtmPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    text = card.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = YtmPalette.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val song = card.song
+        if (song != null) {
+            IconButton(onClick = { onOpenSongMenu(song) }) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Song options",
+                    tint = YtmPalette.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            Spacer(Modifier.width(12.dp))
+        }
+    }
 }
 
 private val SEARCH_FILTER_CHIPS = listOf(

@@ -119,6 +119,18 @@ pub struct SearchResponse {
     pub cards: Vec<CardResult>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SearchSuggestion {
+    pub text: String,
+    pub is_history: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SearchSuggestions {
+    pub queries: Vec<SearchSuggestion>,
+    pub hits: Vec<CardResult>,
+}
+
 impl CardResult {
     pub fn from_card(c: &Card) -> Self {
         let (id, kind, song) = match &c.target {
@@ -433,6 +445,22 @@ impl YtmClient {
         let auth = !settings.private_mode && self.api.account().is_some();
         let tracks = ytm::search_songs(&self.api, query, auth).await?;
         Ok(tracks.iter().map(TrackResult::from_track).collect())
+    }
+
+    pub async fn search_suggestions(&self, input: &str) -> anyhow::Result<SearchSuggestions> {
+        let settings = self.current_settings();
+        let auth = !settings.private_mode && self.api.account().is_some();
+        let (queries, hits) = ytm::suggestions(&self.api, input, auth).await?;
+        Ok(SearchSuggestions {
+            queries: queries
+                .into_iter()
+                .map(|s| SearchSuggestion {
+                    text: s.text,
+                    is_history: s.forget.is_some(),
+                })
+                .collect(),
+            hits: hits.iter().map(CardResult::from_card).collect(),
+        })
     }
 
     pub async fn search_filtered(
