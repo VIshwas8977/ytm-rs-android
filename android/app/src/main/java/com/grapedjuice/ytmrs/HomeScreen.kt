@@ -103,9 +103,11 @@ fun HomeScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var showReorderSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val safeDeck = remember(cdDeck) { cdDeck.filter { it.id.isNotBlank() }.distinctBy { it.id } }
+    val latestDeck by rememberUpdatedState(safeDeck)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (cdDeck.isEmpty()) {
+        if (safeDeck.isEmpty()) {
             CdDeckEmptyState(
                 onAddClick = {
                     if (isSignedIn) onEnsureLibraryPlaylists(false)
@@ -115,11 +117,11 @@ fun HomeScreen(
         } else {
             val pagerState = rememberPagerState(
                 initialPage = 0,
-                pageCount = { cdDeck.size },
+                pageCount = { latestDeck.size },
             )
-            LaunchedEffect(cdDeck.size) {
-                if (pagerState.currentPage >= cdDeck.size && cdDeck.isNotEmpty()) {
-                    pagerState.scrollToPage(cdDeck.lastIndex)
+            LaunchedEffect(safeDeck.size) {
+                if (safeDeck.isNotEmpty() && pagerState.currentPage >= safeDeck.size) {
+                    pagerState.scrollToPage(safeDeck.lastIndex)
                 }
             }
 
@@ -136,14 +138,14 @@ fun HomeScreen(
                         .height(312.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val caseSize = 232.dp.coerceAtMost(maxWidth * 0.61f)
+                    val caseSize = 232.dp.coerceAtMost(maxWidth * 0.61f).coerceAtLeast(1.dp)
                     val sidePad = ((maxWidth - caseSize) / 2f).coerceAtLeast(16.dp)
                     val density = LocalDensity.current
                     val caseSizePx = with(density) { caseSize.toPx() }
                     val camDist = 14f * density.density
                     val flingBehavior = PagerDefaults.flingBehavior(
                         state = pagerState,
-                        pagerSnapDistance = PagerSnapDistance.atMost(cdDeck.size.coerceIn(1, 5)),
+                        pagerSnapDistance = PagerSnapDistance.atMost(5),
                         snapAnimationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
                             stiffness = Spring.StiffnessMediumLow,
@@ -153,14 +155,14 @@ fun HomeScreen(
 
                     HorizontalPager(
                         state = pagerState,
-                        key = { idx -> cdDeck[idx].id },
+                        key = { idx -> latestDeck.getOrNull(idx)?.id ?: "cd_slot_$idx" },
                         pageSize = PageSize.Fixed(caseSize),
                         contentPadding = PaddingValues(horizontal = sidePad),
-                        beyondViewportPageCount = 3,
+                        beyondViewportPageCount = (safeDeck.size - 1).coerceIn(0, 3),
                         flingBehavior = flingBehavior,
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
-                        val item = cdDeck[page]
+                        val item = latestDeck.getOrNull(page) ?: return@HorizontalPager
                         val zOrder by remember(page, pagerState) {
                             derivedStateOf {
                                 val dist = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
@@ -237,12 +239,12 @@ fun HomeScreen(
                 // Slim horizontal position scrubber bar
                 CdDeckScrubber(
                     pagerState = pagerState,
-                    total = cdDeck.size,
+                    total = safeDeck.size,
                 )
             }
 
             // Bottom-left circular Play button for the centered CD playlist
-            val activePlaylist = cdDeck.getOrNull(pagerState.currentPage)
+            val activePlaylist = safeDeck.getOrNull(pagerState.currentPage)
             val isLoadingActivePlay = activePlaylist != null && playingPlaylistId == activePlaylist.id
             Box(
                 modifier = Modifier
@@ -322,7 +324,7 @@ fun HomeScreen(
         AddPlaylistsToCdSheet(
             isSignedIn = isSignedIn,
             playlistsState = libraryPlaylistsState,
-            deckIds = remember(cdDeck) { cdDeck.map { it.id }.toSet() },
+            deckIds = remember(safeDeck) { safeDeck.map { it.id }.toSet() },
             onDismiss = { showAddSheet = false },
             onRefresh = { onEnsureLibraryPlaylists(true) },
             onSignInClick = {
@@ -335,7 +337,7 @@ fun HomeScreen(
 
     if (showReorderSheet) {
         ReorderCdDeckSheet(
-            cdDeck = cdDeck,
+            cdDeck = safeDeck,
             onDismiss = { showReorderSheet = false },
             onMove = onMoveInDeck,
             onRemove = onRemoveFromDeck,
@@ -459,7 +461,10 @@ private fun SmokedAcrylicCdCase(
             drawRoundRect(
                 color = rimColor,
                 topLeft = Offset(halfStroke, halfStroke),
-                size = Size(size.width - strokePx, size.height - strokePx),
+                size = Size(
+                    (size.width - strokePx).coerceAtLeast(0f),
+                    (size.height - strokePx).coerceAtLeast(0f),
+                ),
                 cornerRadius = CornerRadius(cornerPx, cornerPx),
                 style = Stroke(width = strokePx),
             )
@@ -733,7 +738,11 @@ private fun AddPlaylistsToCdSheet(
                 }
 
                 else -> {
-                    val playlists = playlistsState.data.orEmpty()
+                    val playlists = remember(playlistsState.data) {
+                        playlistsState.data.orEmpty()
+                            .filter { it.id.isNotBlank() }
+                            .distinctBy { it.id }
+                    }
                     if (playlists.isEmpty()) {
                         Text(
                             text = "No library playlists found.",
@@ -863,6 +872,7 @@ private fun ReorderCdDeckSheet(
                 val rowStepPx = with(density) { 64.dp.toPx() }
                 var draggedId by remember { mutableStateOf<String?>(null) }
                 var dragAccumY by remember { mutableFloatStateOf(0f) }
+                val latestDeck by rememberUpdatedState(cdDeck)
 
                 LazyColumn(
                     modifier = Modifier
@@ -896,7 +906,7 @@ private fun ReorderCdDeckSheet(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .padding(4.dp)
-                                    .pointerInput(item.id, cdDeck.size) {
+                                    .pointerInput(item.id) {
                                         detectDragGestures(
                                             onDragStart = {
                                                 draggedId = item.id
@@ -912,10 +922,11 @@ private fun ReorderCdDeckSheet(
                                             },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
-                                                val curIndex = cdDeck.indexOfFirst { it.id == item.id }
+                                                val currentDeck = latestDeck
+                                                val curIndex = currentDeck.indexOfFirst { it.id == item.id }
                                                 if (curIndex < 0) return@detectDragGestures
                                                 dragAccumY += dragAmount.y
-                                                if (dragAccumY > rowStepPx && curIndex < cdDeck.lastIndex) {
+                                                if (dragAccumY > rowStepPx && curIndex < currentDeck.lastIndex) {
                                                     onMove(curIndex, curIndex + 1)
                                                     dragAccumY -= rowStepPx
                                                 } else if (dragAccumY < -rowStepPx && curIndex > 0) {

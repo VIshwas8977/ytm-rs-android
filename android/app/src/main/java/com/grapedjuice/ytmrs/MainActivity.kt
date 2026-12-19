@@ -561,6 +561,7 @@ class MainViewModel(
     }
 
     fun togglePlaylistInCdDeck(card: CardItem) {
+        if (card.id.isBlank()) return
         _state.update { cur ->
             val exists = cur.homeCdDeck.any { it.id == card.id }
             val nextDeck = if (exists) {
@@ -572,7 +573,7 @@ class MainViewModel(
                     subtitle = card.subtitle,
                     thumbnailUrl = card.thumbnailUrl,
                 )
-            }
+            }.filter { it.id.isNotBlank() }.distinctBy { it.id }
             homeCollectionsStore.saveCdDeck(nextDeck)
             cur.copy(homeCdDeck = nextDeck)
         }

@@ -29,10 +29,12 @@ internal class HomeCollectionsStore(context: Context) {
         val raw = prefs.getString(KEY_CD_DECK, null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
+            val seen = HashSet<String>(arr.length())
             buildList(arr.length()) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    if (!seen.add(id)) continue
                     add(
                         HomeCdPlaylist(
                             id = id,
@@ -48,16 +50,19 @@ internal class HomeCollectionsStore(context: Context) {
 
     fun saveCdDeck(items: List<HomeCdPlaylist>) {
         val arr = JSONArray()
-        items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("title", item.title)
-                    put("subtitle", item.subtitle)
-                    put("thumbnailUrl", item.thumbnailUrl ?: "")
-                }
-            )
-        }
+        items
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("title", item.title)
+                        put("subtitle", item.subtitle)
+                        put("thumbnailUrl", item.thumbnailUrl ?: "")
+                    }
+                )
+            }
         prefs.edit().putString(KEY_CD_DECK, arr.toString()).apply()
     }
 
