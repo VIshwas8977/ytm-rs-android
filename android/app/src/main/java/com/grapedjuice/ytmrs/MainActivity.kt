@@ -190,6 +190,7 @@ data class PlayerUiState(
     val settings: AppSettings = AppSettings(),
     val showSettings: Boolean = false,
     val updateState: AppUpdateState = AppUpdateState(),
+    val showUpdatePrompt: Boolean = false,
 )
 
 class MainViewModel(
@@ -312,6 +313,25 @@ class MainViewModel(
                 _state.update { it.copy(account = savedAccount) }
                 if (_state.value.homeCdDeck.isNotEmpty()) {
                     ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = false)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            val currentVersion = AppUpdater.installedVersionName(application)
+            val release = runCatching {
+                withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVersion) }
+            }.getOrNull()
+            if (release != null) {
+                _state.update {
+                    it.copy(
+                        updateState = AppUpdateState(
+                            isChecking = false,
+                            checkedOnce = true,
+                            availableUpdate = release,
+                        ),
+                        showUpdatePrompt = true,
+                    )
                 }
             }
         }
@@ -1141,6 +1161,10 @@ class MainViewModel(
     fun clearAllDownloads() {
         DownloadsStore.clearAllDownloads(application)
         _state.update { it.copy(statusNote = "All downloaded files removed") }
+    }
+
+    fun dismissUpdatePrompt() {
+        _state.update { it.copy(showUpdatePrompt = false) }
     }
 
     fun checkForUpdates() {
@@ -2353,6 +2377,124 @@ fun YtmScreen(
             state.showNowPlaying -> viewModel.dismissNowPlaying()
             state.showSettings -> viewModel.dismissSettings()
             state.detailStack.isNotEmpty() -> viewModel.popDetail()
+        }
+    }
+
+    if (state.showUpdatePrompt) {
+        val release = state.updateState.availableUpdate
+        if (release != null) {
+            val uState = state.updateState
+            val installedVer = remember(appContext) { AppUpdater.installedVersionName(appContext) }
+            val progressFrac = if (uState.totalBytes > 0L) {
+                (uState.bytesRead.toFloat() / uState.totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else null
+            val notesPreview = remember(release.notes) {
+                release.notes
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && !it.startsWith("## ") }
+                    .take(5)
+                    .joinToString("\n")
+            }
+            AlertDialog(
+                onDismissRequest = viewModel::dismissUpdatePrompt,
+                containerColor = YtmPalette.SurfaceElevated,
+                titleContentColor = YtmPalette.TextPrimary,
+                textContentColor = YtmPalette.TextSecondary,
+                title = { Text("Update available (${release.tagName})") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "You have v$installedVer installed. Update directly to ${release.tagName}?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        if (notesPreview.isNotBlank() && !uState.isDownloading) {
+                            Text(
+                                text = notesPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (uState.isDownloading) {
+                            if (progressFrac != null) {
+                                LinearProgressIndicator(
+                                    progress = { progressFrac },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color.White,
+                                    trackColor = YtmPalette.GlassChip,
+                                )
+                                val pct = (progressFrac * 100f).toInt()
+                                val readMb = String.format("%.1f", uState.bytesRead / (1024f * 1024f))
+                                val totalMb = String.format("%.1f", uState.totalBytes / (1024f * 1024f))
+                                Text(
+                                    text = "Downloading update… $pct% ($readMb / $totalMb MB)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color.White,
+                                    trackColor = YtmPalette.GlassChip,
+                                )
+                                Text("Downloading update…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (uState.needsInstallPermission) {
+                            Text(
+                                text = "Allow \"Install unknown apps\" for ytm-rs, then tap Install.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.CoralAccent,
+                            )
+                        }
+                        uState.error?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.CoralAccent,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    when {
+                        uState.downloadedApkPath != null -> {
+                            Button(
+                                onClick = viewModel::installDownloadedUpdate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = YtmPalette.CanvasBase,
+                                ),
+                            ) {
+                                Text("Install")
+                            }
+                        }
+                        uState.isDownloading -> {
+                            Button(onClick = {}, enabled = false) {
+                                Text("Downloading…")
+                            }
+                        }
+                        else -> {
+                            Button(
+                                onClick = viewModel::downloadAppUpdate,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = YtmPalette.CanvasBase,
+                                ),
+                            ) {
+                                Text("Update now")
+                            }
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissUpdatePrompt) {
+                        Text(if (uState.isDownloading) "Hide" else "Later", color = YtmPalette.TextSecondary)
+                    }
+                },
+            )
         }
     }
 
