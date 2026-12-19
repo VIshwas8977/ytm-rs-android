@@ -226,7 +226,9 @@ class MainViewModel(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _state.update { it.copy(isPlaying = isPlaying) }
+            _state.update {
+                if (isPlaying) it.copy(isPlaying = true, error = null) else it.copy(isPlaying = false)
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -256,11 +258,20 @@ class MainViewModel(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val raw = "${error.errorCodeName} ${error.message.orEmpty()}"
+            val cause = error.cause
+            android.util.Log.e(
+                "ytm-rs",
+                "Player error: ${error.errorCodeName} msg=${error.message} cause=${cause?.javaClass?.simpleName}: ${cause?.message}",
+                error,
+            )
+            val raw = "${error.errorCodeName} ${error.message.orEmpty()} ${cause?.message.orEmpty()}"
             val friendly = if (isNetworkErrorMessage(raw)) {
                 NO_INTERNET_MESSAGE
             } else {
-                friendlyErrorMessage(error.message ?: error.errorCodeName)
+                val detail = cause?.message?.takeIf { it.isNotBlank() }
+                    ?: error.message?.takeIf { it.isNotBlank() && !it.equals("Source error", ignoreCase = true) }
+                    ?: error.errorCodeName
+                friendlyErrorMessage(detail)
             }
             _state.update {
                 it.copy(

@@ -567,9 +567,39 @@ impl YtmClient {
             .await
     }
 
+    /// Resolves an HLS playlist URL (itag 234 AAC-LC preferred) for playback fallback when
+    /// progressive streams are refused with HTTP 403 or fail mid-stream.
+    pub async fn resolve_hls_stream(&self, video_id: &str) -> anyhow::Result<ResolvedAudioStream> {
+        let http = self.http();
+        let vd = self.api.visitor_data(false).await?;
+        let manifest = match innertube::hls_manifest(&http, video_id, &vd).await {
+            Ok(m) => m,
+            Err(e) => {
+                log::info!("HLS manifest failed for {video_id} ({e:#}); retrying with fresh visitor data");
+                let fresh_vd = self.api.visitor_data(true).await?;
+                innertube::hls_manifest(&http, video_id, &fresh_vd).await?
+            }
+        };
+        let mut headers = HashMap::new();
+        headers.insert("User-Agent".into(), innertube::UA.to_owned());
+        Ok(ResolvedAudioStream {
+            expiry_secs: parse_expiry(&manifest.url),
+            url: manifest.url,
+            mime_type: "application/x-mpegURL".to_owned(),
+            user_agent: innertube::UA.to_owned(),
+            headers,
+            is_hls: true,
+            duration_ms: manifest.duration_ms,
+            bitrate_bps: Some(128_000),
+            loudness_db: manifest.loudness_db,
+            content_length: None,
+        })
+    }
+
     /// Downloads the resolved audio track directly to `dest_path` using parallel byte-range
     /// requests (`stream::download`, 4 concurrent workers + edge host failover) to bypass
-    /// YouTube's single-stream throttling.
+    /// YouTube's single-stream throttling. Falls back to `iOS Producer` and HLS itag 234
+    /// (ADTS-stripped AAC) if YouTube refuses progressive byte ranges (HTTP 403).
     pub async fn download_audio_to_file(
         &self,
         video_id: &str,
@@ -581,6 +611,44 @@ impl YtmClient {
             .await?;
 
         let http = self.http();
+        match self.download_resolved_to_file(&http, &resolved, is_feed, dest_path).await {
+            Ok(()) => return Ok(resolved),
+            Err(first_err) => {
+                log::warn!("primary download failed for {video_id}: {first_err:#}");
+                let _ = std::fs::remove_file(dest_path);
+                if !is_feed {
+                    // Fallback 1: try iOS Producer progressive AAC (different client, no PO token).
+                    if let Ok(fresh_vd) = self.api.visitor_data(true).await {
+                        if let Ok(alt) = innertube::ios_producer_audio_stream(&http, video_id, &fresh_vd).await {
+                            let alt_resolved = from_innertube_stream(alt, innertube::IOS_PRODUCER_UA);
+                            if self
+                                .download_resolved_to_file(&http, &alt_resolved, false, dest_path)
+                                .await
+                                .is_ok()
+                            {
+                                return Ok(alt_resolved);
+                            }
+                            let _ = std::fs::remove_file(dest_path);
+                        }
+                        // Fallback 2: visionOS HLS itag 234 segments -> raw ADTS AAC stream.
+                        if let Ok(hls_resolved) = self.download_hls_to_file(&http, video_id, &fresh_vd, dest_path).await {
+                            return Ok(hls_resolved);
+                        }
+                        let _ = std::fs::remove_file(dest_path);
+                    }
+                }
+                Err(first_err)
+            }
+        }
+    }
+
+    async fn download_resolved_to_file(
+        &self,
+        http: &reqwest::Client,
+        resolved: &ResolvedAudioStream,
+        is_feed: bool,
+        dest_path: &std::path::Path,
+    ) -> anyhow::Result<()> {
         if let Some(total) = resolved.content_length.filter(|&n| n > 0) {
             let is_opus = resolved.mime_type.contains("opus") || resolved.mime_type.contains("webm");
             let shared = if is_feed {
@@ -622,7 +690,7 @@ impl YtmClient {
                 anyhow::bail!("{err}");
             }
             copy_res?;
-            return Ok(resolved);
+            return Ok(());
         }
 
         // Fallback when total byte size is unavailable.
@@ -633,14 +701,82 @@ impl YtmClient {
         for (k, v) in &resolved.headers {
             req = req.header(k, v);
         }
-        let mut resp = req.send().await?.error_for_status()?;
+        let mut resp = req.send().await?.error_for_status().map_err(reqwest::Error::without_url)?;
         let mut file = std::io::BufWriter::with_capacity(256 * 1024, std::fs::File::create(dest_path)?);
         use std::io::Write;
-        while let Some(chunk) = resp.chunk().await? {
+        while let Some(chunk) = resp.chunk().await.map_err(reqwest::Error::without_url)? {
             file.write_all(&chunk)?;
         }
         file.flush()?;
-        Ok(resolved)
+        Ok(())
+    }
+
+    async fn download_hls_to_file(
+        &self,
+        http: &reqwest::Client,
+        video_id: &str,
+        visitor_data: &str,
+        dest_path: &std::path::Path,
+    ) -> anyhow::Result<ResolvedAudioStream> {
+        let hls = innertube::hls_audio(http, video_id, visitor_data).await?;
+        let (starts, urls): (Vec<f64>, Vec<String>) = hls.segments.into_iter().unzip();
+        let seg_count = starts.len();
+        let shared = stream::Shared::segmented(starts, hls.duration_ms, hls.loudness_db, false);
+        let dl_http = http.clone();
+        let dl_shared = shared.clone();
+        let dl_task = tokio::spawn(async move {
+            stream::download(
+                dl_http,
+                stream::Media::Segments(urls),
+                innertube::UA.to_owned(),
+                dl_shared,
+                None,
+            )
+            .await;
+        });
+
+        let out_path = dest_path.to_path_buf();
+        let read_shared = shared.clone();
+        let write_res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            use std::io::Write;
+            let mut reader = stream::StreamReader::new(read_shared);
+            let file = std::fs::File::create(&out_path)?;
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+            for idx in 0..seg_count {
+                let seg = reader.block_at(idx)?;
+                let (adts_off, _) = crate::hls::id3(&seg);
+                if adts_off < seg.len() {
+                    writer.write_all(&seg[adts_off..])?;
+                }
+            }
+            writer.flush()?;
+            Ok(())
+        })
+        .await?;
+
+        if write_res.is_err() {
+            shared.cancel();
+        }
+        let _ = dl_task.await;
+        if let Some(err) = shared.error() {
+            anyhow::bail!("{err}");
+        }
+        write_res?;
+
+        let mut headers = HashMap::new();
+        headers.insert("User-Agent".into(), innertube::UA.to_owned());
+        Ok(ResolvedAudioStream {
+            expiry_secs: None,
+            url: String::new(),
+            mime_type: "audio/aac".to_owned(),
+            user_agent: innertube::UA.to_owned(),
+            headers,
+            is_hls: true,
+            duration_ms: hls.duration_ms,
+            bitrate_bps: Some(128_000),
+            loudness_db: hls.loudness_db,
+            content_length: std::fs::metadata(dest_path).ok().map(|m| m.len()),
+        })
     }
 
     async fn resolve_stream_with_want(

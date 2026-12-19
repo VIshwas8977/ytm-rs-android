@@ -559,6 +559,11 @@ impl YtmBridge {
         Ok(stream_info_from(s))
     }
 
+    pub fn resolve_hls_stream(&self, video_id: String) -> Result<ResolvedStreamInfo, YtmError> {
+        let s = self.rt.block_on(self.client.resolve_hls_stream(&video_id))?;
+        Ok(stream_info_from(s))
+    }
+
     pub fn resolve_download_stream(
         &self,
         video_id: String,

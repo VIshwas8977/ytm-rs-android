@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.12)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest"><strong>Download Latest APK (v0.4.2-android.13)</strong></a> ·
     <a href="#releases-android-apk">Releases</a> ·
     <a href="#features">Features</a> ·
     <a href="#building-from-source">Build from Source</a>
@@ -26,7 +26,7 @@ Prebuilt Android APKs (`arm64-v8a`, Android 8.0+ / API 26+) are available on the
 
 | Version | Highlights | Direct Download |
 | --- | --- | --- |
-| [**v0.4.2-android.12**](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.12) *(Latest)* | Fixed Home CD carousel crash when adding/toggling playlists (bounds-guarded `HorizontalPager` keys/content with `rememberUpdatedState`, clamped `beyondViewportPageCount`, deduplicated playlist keys in the picker sheet & deck store, safe `Canvas`/page dimensions), fast chunked streaming (`GooglevideoRangedDataSource`), 350ms playback buffer, next-track prefetch, in-app **Check for updates**, offline banner with **Open Downloads**, parallel byte-range downloads, Library **Downloads**, Home CD Play button, 120Hz 3D carousel, YTM 3-dot menus | [`ytm-rs-v0.4.2-android.12-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.12/ytm-rs-v0.4.2-android.12-arm64-debug.apk) |
+| [**v0.4.2-android.13**](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.13) *(Latest)* | Fixed playlist downloads & mid-track `Source error` playback failures (HLS itag 234 AAC fallback for both streaming & offline downloads, iOS Producer download fallback, strict chunk-length validation preventing corrupt cached blocks, `Range:` header fallback, emoji/SAF-safe folder sanitization, and real error reporting/logging), plus v12 Home CD carousel crash fix, fast chunked streaming, in-app **Check for updates**, offline banner, parallel byte-range downloads, Library **Downloads**, 120Hz 3D carousel, YTM 3-dot menus | [`ytm-rs-v0.4.2-android.13-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.13/ytm-rs-v0.4.2-android.13-arm64-debug.apk) |
 
 > **Install note:** Download the `.apk` from [Releases](https://github.com/VIshwas8977/ytm-rs-android/releases/latest) and open it on your Android (`arm64-v8a`) phone.
 

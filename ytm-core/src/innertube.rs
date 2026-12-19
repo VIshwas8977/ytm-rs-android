@@ -173,6 +173,48 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
     Ok(HlsStream { segments, duration_ms, loudness_db: loudness(&resp, aac.unwrap_or(&Value::Null)) })
 }
 
+/// An HLS manifest URL ExoPlayer can stream directly when progressive URLs are refused (403).
+pub struct HlsManifest {
+    pub url: String,
+    pub duration_ms: u64,
+    pub loudness_db: Option<f32>,
+}
+
+/// Resolves the visionOS HLS audio playlist URL (preferring the itag 234 AAC-LC rendition,
+/// falling back to the master manifest URL if needed).
+pub async fn hls_manifest(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<HlsManifest> {
+    let resp = player(http, video_id, visitor_data).await?;
+    let master_url = resp["streamingData"]["hlsManifestUrl"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no HLS manifest in visionOS player response"))?
+        .to_owned();
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let aac = audio_format(formats, 140);
+    let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
+    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or(0);
+    let loudness_db = loudness(&resp, aac.unwrap_or(&Value::Null));
+
+    // Prefer the audio-only media playlist so ExoPlayer fetches zero video bandwidth.
+    let audio_url = match http
+        .get(&master_url)
+        .header("User-Agent", UA)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r
+            .text()
+            .await
+            .ok()
+            .and_then(|master| hls_audio_playlist(&master, "234", track)),
+        _ => None,
+    };
+
+    let url = audio_url.unwrap_or(master_url);
+    log::info!("visionOS: {video_id} HLS manifest resolved");
+    Ok(HlsManifest { url, duration_ms, loudness_db })
+}
+
 /// The URI of an HLS master playlist's audio rendition in `group`: the one of `track`
 /// (an `audioTrack` id, see [`audio_format`]) when the video has dubs, which the group
 /// lists too, and none of them marked default.

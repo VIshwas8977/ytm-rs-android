@@ -788,6 +788,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -842,6 +844,8 @@ fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_playlist_more(
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_remove_playlist_track(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_download_stream(
+): Short
+fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_hls_stream(
 ): Short
 fun uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_stream(
 ): Short
@@ -971,6 +975,8 @@ fun uniffi_ytm_android_bindings_fn_method_ytmbridge_playlist_more(`ptr`: Pointer
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_remove_playlist_track(`ptr`: Pointer,`playlistId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,`setId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_download_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,`preference`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_hls_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_stream(`ptr`: Pointer,`videoId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1188,6 +1194,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_download_stream() != 12543.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_hls_stream() != 54122.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ytm_android_bindings_checksum_method_ytmbridge_resolve_stream() != 55722.toShort()) {
@@ -1697,6 +1706,8 @@ public interface YtmBridgeInterface {
     
     fun `resolveDownloadStream`(`videoId`: kotlin.String, `preference`: AudioPreferenceValue): ResolvedStreamInfo
     
+    fun `resolveHlsStream`(`videoId`: kotlin.String): ResolvedStreamInfo
+    
     fun `resolveStream`(`videoId`: kotlin.String): ResolvedStreamInfo
     
     fun `saveCollection`(`playlistId`: kotlin.String, `save`: kotlin.Boolean)
@@ -2066,6 +2077,19 @@ open class YtmBridge: Disposable, AutoCloseable, YtmBridgeInterface
     uniffiRustCallWithError(YtmException) { _status ->
     UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_download_stream(
         it, FfiConverterString.lower(`videoId`),FfiConverterTypeAudioPreferenceValue.lower(`preference`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(YtmException::class)override fun `resolveHlsStream`(`videoId`: kotlin.String): ResolvedStreamInfo {
+            return FfiConverterTypeResolvedStreamInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(YtmException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ytm_android_bindings_fn_method_ytmbridge_resolve_hls_stream(
+        it, FfiConverterString.lower(`videoId`),_status)
 }
     }
     )

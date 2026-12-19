@@ -40,6 +40,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 data class DownloadedTrackEntry(
     val track: TrackItem,
@@ -246,10 +247,12 @@ object DownloadsStore {
                 } catch (_: CancellationException) {
                     onStatus("Download cancelled")
                 } catch (t: Throwable) {
+                    android.util.Log.e("ytm-rs", "Single download failed for ${track.id}: ${t.message}", t)
                     synchronized(indexLock) {
                         publishSnapshotLocked(activeJob = null, downloadingIds = emptySet())
                     }
-                    onError("Download failed: ${t.message ?: t.javaClass.simpleName}")
+                    val detailMsg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                    onError(if (isNetworkErrorMessage(detailMsg)) NO_INTERNET_MESSAGE else "Download failed: $detailMsg")
                 } finally {
                     currentActiveJob = null
                 }
@@ -276,7 +279,7 @@ object DownloadsStore {
                 currentActiveJob = coroutineContext[Job]
                 try {
                     val playlistTitle = detail.title.ifBlank { if (detail.isAlbum) "Album" else "Playlist" }
-                    val playlistFolder = sanitizeName(playlistTitle)
+                    val playlistFolder = sanitizeName(playlistTitle, fallback = "playlist_${sanitizeId(detail.id)}")
                     onStatus("Preparing \"$playlistTitle\"...")
 
                     // Load any remaining continuation pages so the full playlist is downloaded.
@@ -285,7 +288,9 @@ object DownloadsStore {
                     var cont = detail.continuation
                     var pages = 0
                     while (!cont.isNullOrBlank() && pages < 20 && isActive) {
-                        val page = runCatching { bridge.playlistMore(cont!!) }.getOrNull() ?: break
+                        val page = runCatching { bridge.playlistMore(cont!!) }
+                            .onFailure { e -> android.util.Log.w("ytm-rs", "playlistMore failed during download: ${e.message}") }
+                            .getOrNull() ?: break
                         fullTracks.addAll(page.tracks.map { it.track })
                         cont = page.continuation
                         pages += 1
@@ -301,6 +306,7 @@ object DownloadsStore {
                     val savedSet = java.util.Collections.synchronizedSet(HashSet<String>())
                     val completedCounter = AtomicInteger(0)
                     val failedCounter = AtomicInteger(0)
+                    val firstError = AtomicReference<Throwable?>(null)
                     val cachedSafFolder = resolveSafFolderOnce(app, settings.downloadTreeUri, playlistFolder)
                     val safWriteLock = Any()
 
@@ -398,7 +404,9 @@ object DownloadsStore {
                                                 downloadingIds = dlIds,
                                             )
                                         }
-                                    }.onFailure {
+                                    }.onFailure { err ->
+                                        firstError.compareAndSet(null, err)
+                                        android.util.Log.e("ytm-rs", "Playlist track download failed (${track.id}): ${err.message}", err)
                                         failedCounter.incrementAndGet()
                                         val doneNow = completedCounter.incrementAndGet()
                                         synchronized(indexLock) {
@@ -447,7 +455,14 @@ object DownloadsStore {
                     } else if (savedIds.isNotEmpty()) {
                         onStatus("Downloaded ${savedIds.size}/${distinctTracks.size} tracks ($failedCount failed)")
                     } else {
-                        onError("Failed to download \"$playlistTitle\"")
+                        val reason = firstError.get()?.let { e -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName }
+                        if (reason != null && isNetworkErrorMessage(reason)) {
+                            onError(NO_INTERNET_MESSAGE)
+                        } else if (reason != null) {
+                            onError("Failed to download \"$playlistTitle\": $reason")
+                        } else {
+                            onError("Failed to download \"$playlistTitle\"")
+                        }
                     }
                 } catch (_: CancellationException) {
                     synchronized(indexLock) {
@@ -564,48 +579,62 @@ object DownloadsStore {
         try {
             val stream = bridge.downloadAudioFile(track.id, audioPref, rawPart.absolutePath)
             val isFlac = stream.mimeType.contains("flac", ignoreCase = true)
+            val isRawAac = stream.mimeType.equals("audio/aac", ignoreCase = true) ||
+                stream.mimeType.contains("adts", ignoreCase = true)
             val isOpus = stream.mimeType.contains("opus", ignoreCase = true) ||
                 stream.mimeType.contains("webm", ignoreCase = true) ||
                 stream.mimeType.contains("ogg", ignoreCase = true)
-
-            val formatLabel: String
-            val ext: String
-            val outMime: String
-            when {
-                isFlac -> {
-                    formatLabel = "FLAC"
-                    ext = "flac"
-                    outMime = "audio/flac"
-                }
-                isOpus && formatPref == DownloadAudioFormat.OPUS -> {
-                    formatLabel = "OPUS"
-                    ext = "opus"
-                    outMime = "audio/ogg"
-                }
-                else -> {
-                    formatLabel = "AAC"
-                    ext = "m4a"
-                    outMime = "audio/mp4"
-                }
-            }
 
             if (rawPart.length() == 0L) {
                 throw IllegalStateException("Downloaded audio file is empty")
             }
 
-            val sourceFileForCopy = if (ext == "m4a" && remuxMp4Audio(rawPart, finalTemp)) {
-                finalTemp
-            } else {
-                rawPart
+            val formatLabel: String
+            val ext: String
+            val outMime: String
+            val sourceFileForCopy: File
+            when {
+                isFlac -> {
+                    formatLabel = "FLAC"
+                    ext = "flac"
+                    outMime = "audio/flac"
+                    sourceFileForCopy = rawPart
+                }
+                isOpus && formatPref == DownloadAudioFormat.OPUS -> {
+                    formatLabel = "OPUS"
+                    ext = "opus"
+                    outMime = "audio/ogg"
+                    sourceFileForCopy = rawPart
+                }
+                isRawAac -> {
+                    formatLabel = "AAC"
+                    if (remuxMp4Audio(rawPart, finalTemp)) {
+                        ext = "m4a"
+                        outMime = "audio/mp4"
+                        sourceFileForCopy = finalTemp
+                    } else {
+                        ext = "aac"
+                        outMime = "audio/aac"
+                        sourceFileForCopy = rawPart
+                    }
+                }
+                else -> {
+                    formatLabel = "AAC"
+                    ext = "m4a"
+                    outMime = "audio/mp4"
+                    sourceFileForCopy = if (remuxMp4Audio(rawPart, finalTemp)) finalTemp else rawPart
+                }
             }
 
-            val fileBaseName = sanitizeName(track.title.ifBlank { track.id })
+            val fallbackBase = "track_${sanitizeId(track.id)}"
+            val fileBaseName = sanitizeName(track.title.ifBlank { track.id }, fallback = fallbackBase)
             val fileName = "$fileBaseName.$ext"
             val writtenUri = writeToDestination(
                 context = context,
                 sourceFile = sourceFileForCopy,
                 subFolder = folderName,
                 fileName = fileName,
+                fallbackFileName = "$fallbackBase.$ext",
                 mimeType = outMime,
                 treeUriString = treeUriString,
                 cachedSafFolder = cachedSafFolder,
@@ -703,11 +732,15 @@ object DownloadsStore {
         subFolder: String,
     ): DocumentFile? {
         if (treeUriString.isNullOrBlank()) return null
-        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return null
-        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return null
-        if (!rootDoc.canWrite()) return null
-        return rootDoc.findFile(subFolder)?.takeIf { it.isDirectory }
-            ?: rootDoc.createDirectory(subFolder)
+        return runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching null
+            if (!rootDoc.canWrite()) return@runCatching null
+            rootDoc.findFile(subFolder)?.takeIf { it.isDirectory }
+                ?: rootDoc.createDirectory(subFolder)
+        }.onFailure { e ->
+            android.util.Log.w("ytm-rs", "SAF folder creation failed for '$subFolder': ${e.message}")
+        }.getOrNull()
     }
 
     private fun writeToDestination(
@@ -715,6 +748,7 @@ object DownloadsStore {
         sourceFile: File,
         subFolder: String,
         fileName: String,
+        fallbackFileName: String,
         mimeType: String,
         treeUriString: String?,
         cachedSafFolder: DocumentFile?,
@@ -722,32 +756,50 @@ object DownloadsStore {
     ): Uri {
         val subDoc = cachedSafFolder ?: resolveSafFolderOnce(context, treeUriString, subFolder)
         if (subDoc != null && subDoc.canWrite()) {
-            val targetDoc = if (safWriteLock != null) {
-                synchronized(safWriteLock) {
+            val safUri = runCatching {
+                val targetDoc = if (safWriteLock != null) {
+                    synchronized(safWriteLock) {
+                        subDoc.findFile(fileName)?.delete()
+                        subDoc.createFile(mimeType, fileName)
+                            ?: subDoc.createFile(mimeType, fallbackFileName)
+                    }
+                } else {
                     subDoc.findFile(fileName)?.delete()
                     subDoc.createFile(mimeType, fileName)
-                }
-            } else {
-                subDoc.findFile(fileName)?.delete()
-                subDoc.createFile(mimeType, fileName)
-            } ?: throw IllegalStateException("Could not create \"$fileName\" at destination")
+                        ?: subDoc.createFile(mimeType, fallbackFileName)
+                } ?: throw IllegalStateException("Could not create \"$fileName\" at destination")
 
-            context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
-                FileInputStream(sourceFile).use { input ->
-                    input.copyTo(out)
-                }
-            } ?: throw IllegalStateException("Could not open output stream for \"$fileName\"")
-            return targetDoc.uri
+                context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
+                    FileInputStream(sourceFile).use { input ->
+                        input.copyTo(out)
+                    }
+                } ?: throw IllegalStateException("Could not open output stream for \"$fileName\"")
+                targetDoc.uri
+            }.onFailure { e ->
+                android.util.Log.w("ytm-rs", "SAF write failed for '$fileName', falling back to app Music folder: ${e.message}")
+            }.getOrNull()
+            if (safUri != null) return safUri
         }
 
         val rootDir = defaultRootDir(context)
-        val dir = File(rootDir, subFolder)
-        if (!dir.exists()) dir.mkdirs()
-        val destFile = File(dir, fileName)
-        FileInputStream(sourceFile).use { input ->
-            FileOutputStream(destFile).use { out ->
-                input.copyTo(out)
+        val dir = File(rootDir, subFolder).also { if (!it.exists()) it.mkdirs() }
+        val safeDir = if (dir.isDirectory && dir.canWrite()) {
+            dir
+        } else {
+            File(rootDir, "downloads").also { if (!it.exists()) it.mkdirs() }
+        }
+        val destFile = runCatching {
+            val candidate = File(safeDir, fileName)
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(candidate).use { out -> input.copyTo(out) }
             }
+            candidate
+        }.getOrElse {
+            val candidate = File(safeDir, fallbackFileName)
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(candidate).use { out -> input.copyTo(out) }
+            }
+            candidate
         }
         return Uri.fromFile(destFile)
     }
@@ -801,13 +853,42 @@ object DownloadsStore {
         return sanitizeName(primary)
     }
 
-    private fun sanitizeName(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    private fun sanitizeId(raw: String): String {
+        return raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(32).ifBlank { "item" }
+    }
+
+    private fun sanitizeName(raw: String, fallback: String = "Unknown"): String {
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val type = Character.getType(cp)
+            val skip = cp in 0xFE00..0xFE0F || // variation selectors
+                cp == 0x200D || // zero-width joiner
+                cp == 0x200B || // zero-width space
+                cp == 0x20E3 || // combining enclosing keycap
+                cp >= 0x10000 || // supplementary-plane emojis/symbols that break some SAF providers
+                type == Character.CONTROL.toInt() ||
+                type == Character.FORMAT.toInt() ||
+                type == Character.SURROGATE.toInt() ||
+                type == Character.OTHER_SYMBOL.toInt() // BMP dingbats/hearts like ❤
+            if (!skip) {
+                val ch = cp.toChar()
+                if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+                    sb.append('_')
+                } else {
+                    sb.append(ch)
+                }
+            }
+            i += charCount
+        }
+        val cleaned = sb.toString()
             .replace(Regex("\\s+"), " ")
             .trim()
             .trim('.')
-        return cleaned.take(80).ifBlank { "Unknown" }
+            .trimEnd(' ')
+        return cleaned.take(80).trimEnd('.', ' ').ifBlank { fallback }
     }
 
     private fun publishSnapshotLocked(

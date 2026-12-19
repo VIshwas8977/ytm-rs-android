@@ -10,6 +10,8 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -174,6 +176,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var lastPrefetchedId: String? = null
 
+    @Volatile
+    private var lastHlsRecoveredId: String? = null
+
     override fun onCreate() {
         super.onCreate()
 
@@ -295,6 +300,10 @@ class PlaybackService : MediaSessionService() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val id = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                if (id != null && id != lastHlsRecoveredId) {
+                    lastHlsRecoveredId = null
+                }
                 applyAudioSettings(exoPlayer)
                 scheduleNextTrackPrefetch(exoPlayer)
             }
@@ -306,9 +315,63 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                exoPlayer.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }?.let { id ->
-                    ResolvedStreamCache.invalidate(id)
+            override fun onPlayerError(error: PlaybackException) {
+                val curItem = exoPlayer.currentMediaItem ?: return
+                val videoId = curItem.mediaId.takeIf { it.isNotBlank() } ?: return
+                val curTrack = TrackMediaMapper.toTrackItem(curItem)
+                val resumePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val curIdx = exoPlayer.currentMediaItemIndex
+                val wasHls = curItem.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8
+
+                android.util.Log.e(
+                    "ytm-rs",
+                    "PlaybackService error for $videoId (hls=$wasHls pos=$resumePosMs): ${error.errorCodeName} cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message}",
+                    error,
+                )
+
+                // Purge cached progressive URL & chunks so a retry never replays corrupt/refused bytes.
+                ResolvedStreamCache.getValid(videoId)?.let { cached ->
+                    GooglevideoRangedDataSource.evictTrack(cached.url)
+                }
+                ResolvedStreamCache.invalidate(videoId)
+
+                val recoverable = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+                if (!recoverable || wasHls || lastHlsRecoveredId == videoId || curTrack == null) {
+                    return
+                }
+                if (DownloadsStore.findPlayableLocalUri(appContext, videoId) != null) {
+                    return
+                }
+
+                lastHlsRecoveredId = videoId
+                prefetchExecutor.execute {
+                    val hlsInfo = runCatching {
+                        AppBridge.get(appContext).resolveHlsStream(videoId)
+                    }.onFailure { e ->
+                        android.util.Log.w("ytm-rs", "HLS fallback resolve failed for $videoId: ${e.message}")
+                    }.getOrNull() ?: return@execute
+
+                    StreamHeaderRegistry.put(hlsInfo.url, hlsInfo.userAgent, hlsInfo.headers)
+                    val hlsItem = TrackMediaMapper.buildMediaItem(
+                        track = curTrack,
+                        streamUrl = hlsInfo.url,
+                        mimeType = MimeTypes.APPLICATION_M3U8,
+                    )
+                    mainHandler.post {
+                        val activeId = exoPlayer.currentMediaItem?.mediaId
+                        if (activeId == videoId && curIdx in 0 until exoPlayer.mediaItemCount) {
+                            android.util.Log.i("ytm-rs", "Switching $videoId to HLS fallback at ${resumePosMs}ms")
+                            exoPlayer.replaceMediaItem(curIdx, hlsItem)
+                            exoPlayer.seekTo(curIdx, resumePosMs)
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
                 }
             }
         })

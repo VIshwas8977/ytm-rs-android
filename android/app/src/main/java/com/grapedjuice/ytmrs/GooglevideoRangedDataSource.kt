@@ -214,6 +214,8 @@ internal class GooglevideoRangedDataSource(
         return created
     }
 
+    private class HttpRefusedException(val statusCode: Int) : IOException("HTTP $statusCode")
+
     private fun downloadRangeWithFallback(
         url: String,
         reqHeaders: Map<String, String>,
@@ -226,29 +228,48 @@ internal class GooglevideoRangedDataSource(
             secondHostUrl(url)?.let { add(it) }
         }
         var lastErr: Throwable? = null
+        var sawRefused = false
         for (candidate in urlsToTry) {
-            for (attempt in 0..1) {
+            val host = runCatching { Uri.parse(candidate).host.orEmpty() }.getOrDefault("googlevideo")
+            // Try &range= query param first (fastest on googlevideo), then Range: header fallback.
+            val modes = if (sawRefused) listOf(true) else listOf(true, false)
+            for (useRangeParam in modes) {
                 try {
-                    val rangedUrl = "$candidate&range=$start-$end"
-                    val builder = Request.Builder().url(rangedUrl)
+                    val reqUrl = if (useRangeParam) "$candidate&range=$start-$end" else candidate
+                    val builder = Request.Builder().url(reqUrl)
                     for ((k, v) in reqHeaders) {
                         if (!k.equals("Range", ignoreCase = true)) {
                             builder.header(k, v)
                         }
                     }
+                    if (!useRangeParam) {
+                        builder.header("Range", "bytes=$start-$end")
+                    }
                     okHttpClient.newCall(builder.build()).execute().use { resp ->
+                        if (resp.code == 403 || resp.code == 410) {
+                            sawRefused = true
+                            android.util.Log.w("ytm-rs", "Chunk $start-$end refused (HTTP ${resp.code}) from $host")
+                            throw HttpRefusedException(resp.code)
+                        }
                         if (!resp.isSuccessful) {
+                            android.util.Log.w("ytm-rs", "Chunk $start-$end HTTP ${resp.code} from $host (param=$useRangeParam)")
                             throw IOException("HTTP ${resp.code}")
                         }
+                        if (!useRangeParam && resp.code != 206) {
+                            throw IOException("Server ignored Range header (HTTP ${resp.code})")
+                        }
                         val bytes = resp.body?.bytes() ?: throw IOException("Empty chunk body")
-                        if (bytes.size < expected && attempt == 0 && bytes.isEmpty()) {
-                            throw IOException("Short empty chunk ($expected expected)")
+                        if (bytes.size != expected) {
+                            android.util.Log.w("ytm-rs", "Short chunk $start-$end: ${bytes.size}/$expected bytes from $host")
+                            throw IOException("Short chunk: ${bytes.size}/$expected bytes")
                         }
                         return bytes
                     }
                 } catch (t: Throwable) {
                     lastErr = t
-                    if (attempt == 0) Thread.sleep(120)
+                    if (t !is HttpRefusedException) {
+                        Thread.sleep(100)
+                    }
                 }
             }
         }
@@ -302,6 +323,13 @@ internal class GooglevideoRangedDataSource(
             val nextHost = "rr$fvip---$cluster.googlevideo.com"
             if (nextHost == host) return null
             return rawUrl.replaceFirst("//$host", "//$nextHost")
+        }
+
+        fun evictTrack(rawUrl: String) {
+            val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return
+            val prefix = "${buildCacheKey(uri)}#"
+            val snapshot = ChunkCache.snapshot()
+            snapshot.keys.filter { it.startsWith(prefix) }.forEach { ChunkCache.remove(it) }
         }
 
         fun warmFirstBlockAsync(
