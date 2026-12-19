@@ -539,6 +539,10 @@ class MainViewModel(
     }
 
     fun selectTab(tab: AppTab) {
+        val leavingSearch = _state.value.currentTab == AppTab.SEARCH && tab != AppTab.SEARCH
+        if (leavingSearch) {
+            suggestJob?.cancel()
+        }
         _state.update {
             it.copy(
                 currentTab = tab,
@@ -546,6 +550,13 @@ class MainViewModel(
                 detailStack = emptyList(),
                 detailError = null,
                 error = null,
+                query = if (leavingSearch) "" else it.query,
+                searchResponse = if (leavingSearch) null else it.searchResponse,
+                searchSuggestions = if (leavingSearch) null else it.searchSuggestions,
+                showSuggestions = if (leavingSearch) false else it.showSuggestions,
+                results = if (leavingSearch) emptyList() else it.results,
+                isSearching = if (leavingSearch) false else it.isSearching,
+                statusNote = if (leavingSearch) null else it.statusNote,
             )
         }
         if (tab == AppTab.HOME && _state.value.settings.homeRecommendationsFeed) {

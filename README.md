@@ -4,13 +4,13 @@
   <p><strong>Native Android YouTube Music client powered by Rust <code>ytm-core</code>, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.17/ytm-rs-v0.4.2-android.17-arm64-debug.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.17/ytm-rs-v0.4.2-android.17-arm64-debug.apk"><strong>Direct Download APK (v0.4.2-android.17)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk"><strong>Direct Download APK (v0.4.2-android.18)</strong></a> ·
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest">Release Notes</a> ·
     <a href="#features">Features</a> ·
     <a href="#building-from-source">Build from Source</a>
@@ -23,9 +23,9 @@
 
 Prebuilt Android APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 
-### Latest: [`v0.4.2-android.17`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.17)
-- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.17-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.17/ytm-rs-v0.4.2-android.17-arm64-debug.apk)
-- **Highlights:** Automatic silent **update check on every cold boot** with an in-app **Update now** prompt & progress bar, direct APK asset links in README, live type-ahead YouTube Music search suggestions, clickable artist name on Now Playing, Settings toggle between the 3D CD carousel and YTM recommendations Home, HLS playback/download fallbacks, strict chunk validation, emoji/SAF-safe offline downloads, and the v12 CD carousel crash fix.
+### Latest: [`v0.4.2-android.18`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.18)
+- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.18-arm64-debug.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.18/ytm-rs-v0.4.2-android.18-arm64-debug.apk)
+- **Highlights:** Resets Search query, suggestions, and results when switching away from the Search tab, automatic silent **update check on every cold boot** with an in-app **Update now** prompt & progress bar, direct APK asset links in README, live type-ahead YouTube Music search suggestions, clickable artist name on Now Playing, Settings toggle between the 3D CD carousel and YTM recommendations Home, HLS playback/download fallbacks, strict chunk validation, emoji/SAF-safe offline downloads, and the v12 CD carousel crash fix.
 
 > **Install note:** Tap the direct `.apk` asset link above and open it on your Android (`arm64-v8a`) phone. Future versions prompt automatically on cold boot (or check manually in **Settings → App updates**).
 
