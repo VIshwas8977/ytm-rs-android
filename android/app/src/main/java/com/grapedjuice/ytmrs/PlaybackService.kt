@@ -23,6 +23,9 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.google.common.util.concurrent.ListenableFuture
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -179,6 +182,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var lastHlsRecoveredId: String? = null
 
+    @Volatile
+    private var consecutiveUnplayableSkips: Int = 0
+
     override fun onCreate() {
         super.onCreate()
 
@@ -189,13 +195,7 @@ class PlaybackService : MediaSessionService() {
         notificationProvider.setSmallIcon(R.drawable.ic_music_note)
         setMediaNotificationProvider(notificationProvider)
 
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 12
-        }
-        val okHttpClient = OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        val okHttpClient = YtmApplication.sharedHttpClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
@@ -241,6 +241,10 @@ class PlaybackService : MediaSessionService() {
                 /* maxBufferMs = */ 45_000,
                 /* bufferForPlaybackMs = */ 350,
                 /* bufferForPlaybackAfterRebufferMs = */ 900,
+            )
+            .setBackBuffer(
+                /* backBufferDurationMs = */ 30_000,
+                /* retainBackBufferFromKeyframe = */ false,
             )
             .build()
 
@@ -293,6 +297,30 @@ class PlaybackService : MediaSessionService() {
             player.volume = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
         }
 
+        val sleepTicker = object : Runnable {
+            override fun run() {
+                val endAt = PlaybackSleepTimer.endAtEpochMs
+                if (endAt != null) {
+                    val remaining = endAt - System.currentTimeMillis()
+                    if (remaining <= 0L) {
+                        PlaybackSleepTimer.cancel()
+                        exoPlayer.pause()
+                        applyAudioSettings(exoPlayer)
+                    } else if (remaining in 1L..10_000L && exoPlayer.isPlaying) {
+                        val loudnessDb = exoPlayer.currentMediaItem?.mediaId
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { ResolvedStreamCache.getValid(it)?.loudnessDb }
+                        val baseVol = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
+                        val fade = (remaining.toFloat() / 10_000f).coerceIn(0.05f, 1.0f)
+                        exoPlayer.volume = baseVol * fade
+                    }
+                }
+                mainHandler.postDelayed(this, 1_000L)
+            }
+        }
+        mainHandler.postDelayed(sleepTicker, 1_000L)
+        PlaybackSleepTimer.onVolumeReset = { mainHandler.post { applyAudioSettings(exoPlayer) } }
+
         PlaybackSettingsBus.onAudioSettingsChanged = {
             mainHandler.post { applyAudioSettings(exoPlayer) }
         }
@@ -305,6 +333,15 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (PlaybackSleepTimer.endOfTrackActive &&
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                ) {
+                    PlaybackSleepTimer.cancel()
+                    exoPlayer.pause()
+                    exoPlayer.seekTo(0L)
+                    applyAudioSettings(exoPlayer)
+                    return
+                }
                 val id = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
                 if (id != null && id != lastHlsRecoveredId) {
                     lastHlsRecoveredId = null
@@ -315,6 +352,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    consecutiveUnplayableSkips = 0
                     applyAudioSettings(exoPlayer)
                     scheduleNextTrackPrefetch(exoPlayer)
                 }
@@ -347,6 +385,18 @@ class PlaybackService : MediaSessionService() {
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
 
                 if (!recoverable || wasHls || lastHlsRecoveredId == videoId || curTrack == null) {
+                    if (exoPlayer.hasNextMediaItem() && consecutiveUnplayableSkips < 3) {
+                        consecutiveUnplayableSkips += 1
+                        android.util.Log.w(
+                            "ytm-rs",
+                            "Skipping unplayable track $videoId (skip #$consecutiveUnplayableSkips)",
+                        )
+                        mainHandler.post {
+                            exoPlayer.seekToNextMediaItem()
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
                     return
                 }
                 if (DownloadsStore.findPlayableLocalUri(appContext, videoId) != null) {
@@ -359,7 +409,22 @@ class PlaybackService : MediaSessionService() {
                         AppBridge.get(appContext).resolveHlsStream(videoId)
                     }.onFailure { e ->
                         android.util.Log.w("ytm-rs", "HLS fallback resolve failed for $videoId: ${e.message}")
-                    }.getOrNull() ?: return@execute
+                    }.getOrNull()
+
+                    if (hlsInfo == null) {
+                        mainHandler.post {
+                            if (exoPlayer.currentMediaItem?.mediaId == videoId &&
+                                exoPlayer.hasNextMediaItem() &&
+                                consecutiveUnplayableSkips < 3
+                            ) {
+                                consecutiveUnplayableSkips += 1
+                                exoPlayer.seekToNextMediaItem()
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = true
+                            }
+                        }
+                        return@execute
+                    }
 
                     StreamHeaderRegistry.put(hlsInfo.url, hlsInfo.userAgent, hlsInfo.headers)
                     val hlsItem = TrackMediaMapper.buildMediaItem(
@@ -513,5 +578,50 @@ class PlaybackService : MediaSessionService() {
                 .setHttpRequestHeaders(merged)
                 .build()
         }
+    }
+}
+
+/**
+ * Local, on-device Sleep Timer supporting fixed countdowns (with a smooth 10-second fade-out)
+ * or stopping cleanly at the end of the current track.
+ */
+object PlaybackSleepTimer {
+    private val _label = MutableStateFlow<String?>(null)
+    val label: StateFlow<String?> = _label.asStateFlow()
+
+    @Volatile
+    var endAtEpochMs: Long? = null
+        private set
+
+    @Volatile
+    var endOfTrackActive: Boolean = false
+        private set
+
+    @Volatile
+    var onVolumeReset: (() -> Unit)? = null
+
+    fun setMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            cancel()
+            return
+        }
+        endOfTrackActive = false
+        endAtEpochMs = System.currentTimeMillis() + minutes * 60_000L
+        _label.value = "${minutes}m"
+        onVolumeReset?.invoke()
+    }
+
+    fun setEndOfTrack() {
+        endAtEpochMs = null
+        endOfTrackActive = true
+        _label.value = "End of song"
+        onVolumeReset?.invoke()
+    }
+
+    fun cancel() {
+        endAtEpochMs = null
+        endOfTrackActive = false
+        _label.value = null
+        onVolumeReset?.invoke()
     }
 }

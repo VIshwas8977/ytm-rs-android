@@ -1,5 +1,6 @@
 package com.grapedjuice.ytmrs
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -30,6 +31,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,6 +72,8 @@ fun NowPlayingOverlay(
     shuffleEnabled: Boolean,
     repeatMode: Int,
     queueCount: Int,
+    ambilightEnabled: Boolean = true,
+    ambilightIntensity: AmbilightIntensity = AmbilightIntensity.MEDIUM,
     onDismiss: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -151,74 +156,129 @@ fun NowPlayingOverlay(
             val currentOnNext by rememberUpdatedState(onNext)
             val currentOnPrevious by rememberUpdatedState(onPrevious)
 
+            val context = LocalContext.current
+            val coverCandidates = remember(track.thumbnailUrl) {
+                artworkCandidateUrls(track.thumbnailUrl, 1200)
+            }
+            var candidateIdx by remember(track.thumbnailUrl) { mutableIntStateOf(0) }
+            val activeCoverUrl = coverCandidates.getOrNull(candidateIdx) ?: track.thumbnailUrl
+            val ambilightUrl = remember(track.thumbnailUrl) {
+                highResArtworkUrl(track.thumbnailUrl, 240) ?: track.thumbnailUrl
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
-                    .aspectRatio(1f)
-                    .pointerInput(track.id) {
-                        var totalDrag = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount
-                                coroutineScope.launch {
-                                    artworkSwipeOffset.snapTo((totalDrag * 0.48f).coerceIn(-180f, 180f))
-                                }
-                            },
-                            onDragCancel = {
-                                totalDrag = 0f
-                                coroutineScope.launch {
-                                    artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                                }
-                            },
-                            onDragEnd = {
-                                val dist = totalDrag
-                                totalDrag = 0f
-                                if (dist <= -swipeThresholdPx) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnNext()
-                                } else if (dist >= swipeThresholdPx) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnPrevious()
-                                }
-                                coroutineScope.launch {
-                                    artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                                }
-                            },
-                        )
-                    }
-                    .graphicsLayer {
-                        translationX = artworkSwipeOffset.value
-                        rotationZ = (artworkSwipeOffset.value / 55f).coerceIn(-4f, 4f)
-                        alpha = (1f - abs(artworkSwipeOffset.value) / 520f).coerceIn(0.65f, 1f)
-                    }
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(YtmPalette.SurfaceElevated)
-                    .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(18.dp)),
+                    .aspectRatio(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                val context = LocalContext.current
-                val coverCandidates = remember(track.thumbnailUrl) {
-                    artworkCandidateUrls(track.thumbnailUrl, 1200)
+                // Native Ambilight halo behind the cover art (real blurred edge diffusion on Android 12+).
+                if (ambilightEnabled) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ambilightUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(ambilightUrl)
+                                .size(128, 128)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = artworkSwipeOffset.value * 0.72f
+                                    scaleX = ambilightIntensity.scale
+                                    scaleY = ambilightIntensity.scale
+                                    alpha = ambilightIntensity.alpha
+                                }
+                                .blur(
+                                    radius = ambilightIntensity.blurDp.dp,
+                                    edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                                ),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = artworkSwipeOffset.value * 0.72f
+                                    scaleX = ambilightIntensity.scale + 0.14f
+                                    scaleY = ambilightIntensity.scale + 0.14f
+                                    alpha = ambilightIntensity.alpha
+                                }
+                                .background(
+                                    Brush.radialGradient(
+                                        0.0f to gradientPalette.accentColor.copy(alpha = 0.95f),
+                                        0.55f to gradientPalette.topColor.copy(alpha = 0.55f),
+                                        1.0f to Color.Transparent,
+                                    )
+                                )
+                        )
+                    }
                 }
-                var candidateIdx by remember(track.thumbnailUrl) { mutableIntStateOf(0) }
-                val activeCoverUrl = coverCandidates.getOrNull(candidateIdx) ?: track.thumbnailUrl
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(activeCoverUrl)
-                        .size(Size.ORIGINAL)
-                        .crossfade(true)
-                        .build(),
-                    onError = {
-                        if (candidateIdx + 1 < coverCandidates.size) {
-                            candidateIdx += 1
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(track.id) {
+                            var totalDrag = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { totalDrag = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalDrag += dragAmount
+                                    coroutineScope.launch {
+                                        artworkSwipeOffset.snapTo((totalDrag * 0.48f).coerceIn(-180f, 180f))
+                                    }
+                                },
+                                onDragCancel = {
+                                    totalDrag = 0f
+                                    coroutineScope.launch {
+                                        artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                },
+                                onDragEnd = {
+                                    val dist = totalDrag
+                                    totalDrag = 0f
+                                    if (dist <= -swipeThresholdPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnNext()
+                                    } else if (dist >= swipeThresholdPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnPrevious()
+                                    }
+                                    coroutineScope.launch {
+                                        artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                },
+                            )
                         }
-                    },
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                        .graphicsLayer {
+                            translationX = artworkSwipeOffset.value
+                            rotationZ = (artworkSwipeOffset.value / 55f).coerceIn(-4f, 4f)
+                            alpha = (1f - abs(artworkSwipeOffset.value) / 520f).coerceIn(0.65f, 1f)
+                        }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(YtmPalette.SurfaceElevated)
+                        .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(activeCoverUrl)
+                            .size(Size.ORIGINAL)
+                            .crossfade(true)
+                            .build(),
+                        onError = {
+                            if (candidateIdx + 1 < coverCandidates.size) {
+                                candidateIdx += 1
+                            }
+                        },
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             Spacer(Modifier.weight(0.6f))

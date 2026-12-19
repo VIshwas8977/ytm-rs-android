@@ -1,6 +1,7 @@
 package com.grapedjuice.ytmrs
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import uniffi.ytm_android_bindings.AudioPreferenceValue
 import uniffi.ytm_android_bindings.ClientSettingsInput
 import kotlin.math.pow
@@ -17,6 +18,18 @@ enum class LyricsSizeOption(val label: String, val activeSp: Float, val inactive
     LARGE("Large", 32f, 30f),
 }
 
+enum class AmbilightIntensity(
+    val label: String,
+    val alpha: Float,
+    val scale: Float,
+    val blurDp: Float,
+) {
+    SUBTLE("Subtle", 0.42f, 1.18f, 44f),
+    MEDIUM("Medium", 0.68f, 1.28f, 64f),
+    VIVID("Vivid", 0.90f, 1.38f, 82f),
+}
+
+@Immutable
 data class AppSettings(
     val privateMode: Boolean = false,
     val externalLyrics: Boolean = true,
@@ -30,6 +43,8 @@ data class AppSettings(
     val lyricsTranslationEnabled: Boolean = true,
     val lyricsRomanizationEnabled: Boolean = true,
     val lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
+    val ambilightEnabled: Boolean = true,
+    val ambilightIntensity: AmbilightIntensity = AmbilightIntensity.MEDIUM,
     val amoledBlack: Boolean = false,
     val homeRecommendationsFeed: Boolean = false,
     val restoreLastTrackOnLaunch: Boolean = false,
@@ -85,6 +100,9 @@ internal class AppSettingsStore(context: Context) {
         val dlFormatName = prefs.getString(KEY_DOWNLOAD_FORMAT, DownloadAudioFormat.FLAC_OR_AAC.name)
         val downloadFormat = DownloadAudioFormat.entries.firstOrNull { it.name == dlFormatName }
             ?: DownloadAudioFormat.FLAC_OR_AAC
+        val ambilightName = prefs.getString(KEY_AMBILIGHT_INTENSITY, AmbilightIntensity.MEDIUM.name)
+        val ambilightIntensity = AmbilightIntensity.entries.firstOrNull { it.name == ambilightName }
+            ?: AmbilightIntensity.MEDIUM
         return AppSettings(
             privateMode = prefs.getBoolean(KEY_PRIVATE_MODE, false),
             externalLyrics = prefs.getBoolean(KEY_EXTERNAL_LYRICS, true),
@@ -98,6 +116,8 @@ internal class AppSettingsStore(context: Context) {
             lyricsTranslationEnabled = prefs.getBoolean(KEY_LYRICS_TRANSLATION, true),
             lyricsRomanizationEnabled = prefs.getBoolean(KEY_LYRICS_ROMANIZATION, true),
             lyricsSize = lyricsSize,
+            ambilightEnabled = prefs.getBoolean(KEY_AMBILIGHT_ENABLED, true),
+            ambilightIntensity = ambilightIntensity,
             amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
             homeRecommendationsFeed = prefs.getBoolean(KEY_HOME_RECOMMENDATIONS_FEED, false),
             restoreLastTrackOnLaunch = prefs.getBoolean(KEY_RESTORE_LAST_TRACK, false),
@@ -123,6 +143,8 @@ internal class AppSettingsStore(context: Context) {
             .putBoolean(KEY_LYRICS_TRANSLATION, settings.lyricsTranslationEnabled)
             .putBoolean(KEY_LYRICS_ROMANIZATION, settings.lyricsRomanizationEnabled)
             .putString(KEY_LYRICS_SIZE, settings.lyricsSize.name)
+            .putBoolean(KEY_AMBILIGHT_ENABLED, settings.ambilightEnabled)
+            .putString(KEY_AMBILIGHT_INTENSITY, settings.ambilightIntensity.name)
             .putBoolean(KEY_AMOLED_BLACK, settings.amoledBlack)
             .putBoolean(KEY_HOME_RECOMMENDATIONS_FEED, settings.homeRecommendationsFeed)
             .putBoolean(KEY_RESTORE_LAST_TRACK, settings.restoreLastTrackOnLaunch)
@@ -147,6 +169,8 @@ internal class AppSettingsStore(context: Context) {
         private const val KEY_LYRICS_TRANSLATION = "lyrics_translation"
         private const val KEY_LYRICS_ROMANIZATION = "lyrics_romanization"
         private const val KEY_LYRICS_SIZE = "lyrics_size"
+        private const val KEY_AMBILIGHT_ENABLED = "ambilight_enabled"
+        private const val KEY_AMBILIGHT_INTENSITY = "ambilight_intensity"
         private const val KEY_AMOLED_BLACK = "amoled_black"
         private const val KEY_HOME_RECOMMENDATIONS_FEED = "home_recommendations_feed"
         private const val KEY_RESTORE_LAST_TRACK = "restore_last_track_on_launch"

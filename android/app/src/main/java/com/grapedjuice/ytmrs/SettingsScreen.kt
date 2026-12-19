@@ -21,10 +21,19 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import coil.imageLoader
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,16 +185,73 @@ fun SettingsScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Clear local caches",
+                                text = "Clear all local caches",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = YtmPalette.TextPrimary,
                             )
                             Text(
-                                text = "Remove cached lyrics, stream URLs, and album artwork from this device.",
+                                text = "Remove cached lyrics, translations, stream URLs, and album artwork.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = YtmPalette.TextSecondary,
                             )
                         }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    val scope = rememberCoroutineScope()
+                    var cacheRevision by remember { mutableIntStateOf(0) }
+                    var audioBytes by remember { mutableStateOf(0L) }
+                    var imageBytes by remember { mutableStateOf(0L) }
+                    var lyricsTlBytes by remember { mutableStateOf(0L) }
+                    LaunchedEffect(cacheRevision) {
+                        withContext(Dispatchers.IO) {
+                            audioBytes = dirSizeBytes(File(context.cacheDir, "audio_chunks"))
+                            imageBytes = dirSizeBytes(File(context.cacheDir, "image_cache"))
+                            lyricsTlBytes = dirSizeBytes(File(context.filesDir, "lyrics_tl_cache"))
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Cache storage breakdown",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        SelectiveCacheRow(
+                            label = "Audio chunks",
+                            bytes = audioBytes,
+                            onClear = {
+                                scope.launch(Dispatchers.IO) {
+                                    GooglevideoRangedDataSource.clearAllCaches()
+                                    cacheRevision += 1
+                                }
+                            },
+                        )
+                        SelectiveCacheRow(
+                            label = "Album artwork",
+                            bytes = imageBytes,
+                            onClear = {
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching { context.imageLoader.memoryCache?.clear() }
+                                    runCatching { context.imageLoader.diskCache?.clear() }
+                                    runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }
+                                    cacheRevision += 1
+                                }
+                            },
+                        )
+                        SelectiveCacheRow(
+                            label = "Lyrics translations",
+                            bytes = lyricsTlBytes,
+                            onClear = {
+                                scope.launch(Dispatchers.IO) {
+                                    LyricsTranslator.clearCache(context)
+                                    cacheRevision += 1
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -296,6 +362,56 @@ fun SettingsScreen(
                         checked = settings.restoreLastTrackOnLaunch,
                         onCheckedChange = { onUpdateSettings(settings.copy(restoreLastTrackOnLaunch = it)) },
                     )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    val activeSleepLabel by PlaybackSleepTimer.label.collectAsState()
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Sleep timer",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = activeSleepLabel ?: "Off",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (activeSleepLabel != null) YtmPalette.RedAccent else YtmPalette.TextSecondary,
+                            )
+                        }
+                        Text(
+                            text = "Fades out smoothly over the last 10 seconds before pausing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassFilterChip(
+                                text = "Off",
+                                selected = activeSleepLabel == null,
+                                onClick = { PlaybackSleepTimer.cancel() },
+                            )
+                            listOf(15, 30, 45, 60).forEach { mins ->
+                                GlassFilterChip(
+                                    text = "${mins}m",
+                                    selected = activeSleepLabel == "${mins}m",
+                                    onClick = { PlaybackSleepTimer.setMinutes(mins) },
+                                )
+                            }
+                            GlassFilterChip(
+                                text = "End of song",
+                                selected = activeSleepLabel == "End of song",
+                                onClick = { PlaybackSleepTimer.setEndOfTrack() },
+                            )
+                        }
+                    }
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
@@ -505,6 +621,30 @@ fun SettingsScreen(
                                     text = size.label,
                                     selected = settings.lyricsSize == size,
                                     onClick = { onUpdateSettings(settings.copy(lyricsSize = size)) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Ambilight glow",
+                        subtitle = "Project real edge-matched blurred album art colors around Now Playing cover art (youtube-ambilight style).",
+                        checked = settings.ambilightEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(ambilightEnabled = it)) },
+                    )
+
+                    if (settings.ambilightEnabled) {
+                        Row(
+                            modifier = Modifier.padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AmbilightIntensity.entries.forEach { level ->
+                                GlassFilterChip(
+                                    text = level.label,
+                                    selected = settings.ambilightIntensity == level,
+                                    onClick = { onUpdateSettings(settings.copy(ambilightIntensity = level)) },
                                 )
                             }
                         }
@@ -814,4 +954,56 @@ private fun SettingsSwitchRow(
             ),
         )
     }
+}
+
+@Composable
+private fun SelectiveCacheRow(
+    label: String,
+    bytes: Long,
+    onClear: () -> Unit,
+) {
+    val sizeText = remember(bytes) {
+        val mb = bytes / (1024f * 1024f)
+        if (mb < 0.1f && bytes > 0L) "< 0.1 MB" else String.format("%.1f MB", mb)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = YtmPalette.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = sizeText,
+            style = MaterialTheme.typography.labelMedium,
+            color = YtmPalette.TextSecondary,
+        )
+        Spacer(Modifier.width(8.dp))
+        TextButton(
+            onClick = onClear,
+            enabled = bytes > 0L,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (bytes > 0L) YtmPalette.CoralAccent else YtmPalette.TextSecondary.copy(alpha = 0.5f),
+            )
+        }
+    }
+}
+
+private fun dirSizeBytes(dir: File): Long {
+    if (!dir.exists()) return 0L
+    if (dir.isFile) return dir.length()
+    var total = 0L
+    dir.listFiles()?.forEach { child ->
+        total += dirSizeBytes(child)
+    }
+    return total
 }

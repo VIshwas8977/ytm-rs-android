@@ -2,15 +2,17 @@ package com.grapedjuice.ytmrs
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONObject
 import uniffi.ytm_android_bindings.LyricsSourceItem
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
+@Immutable
 data class LyricsEnhancements(
     val translations: Map<Int, String> = emptyMap(),
     val romanizations: Map<Int, String> = emptyMap(),
@@ -32,6 +34,13 @@ object LyricsTranslator {
     private const val TAG = "LyricsTranslator"
     private const val CACHE_DIR = "lyrics_tl_cache"
     private const val MAX_CHUNK_CHARS = 350
+    private const val MAX_CACHE_FILES = 150
+
+    fun clearCache(context: Context) {
+        runCatching {
+            File(context.applicationContext.filesDir, CACHE_DIR).listFiles()?.forEach { it.delete() }
+        }
+    }
 
     suspend fun enhanceLyrics(
         context: Context,
@@ -194,27 +203,28 @@ object LyricsTranslator {
         return if (split.size == lines.size) split else null
     }
 
+    private val httpClient by lazy {
+        YtmApplication.sharedHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun fetchMyMemorySingle(text: String, srcLang: String): String? {
         return runCatching {
             val encodedQ = URLEncoder.encode(text, "UTF-8")
             val encodedPair = URLEncoder.encode("$srcLang|en", "UTF-8")
-            val url = URL("https://api.mymemory.translated.net/get?q=$encodedQ&langpair=$encodedPair")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 8_000
-                setRequestProperty("User-Agent", "ytm-rs-android/0.4.2")
-            }
-            try {
-                if (conn.responseCode !in 200..299) {
-                    return null
-                }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val req = Request.Builder()
+                .url("https://api.mymemory.translated.net/get?q=$encodedQ&langpair=$encodedPair")
+                .header("User-Agent", "ytm-rs-android/0.4.2")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
                 val json = JSONObject(body)
                 val status = json.optInt("responseStatus", 0)
-                if (status != 200) {
-                    return null
-                }
+                if (status != 200) return null
                 val responseData = json.optJSONObject("responseData") ?: return null
                 val translated = responseData.optString("translatedText", "")
                 if (translated.isBlank() || translated.startsWith("MYMEMORY WARNING", ignoreCase = true)) {
@@ -222,8 +232,6 @@ object LyricsTranslator {
                 } else {
                     decodeBasicHtmlEntities(translated)
                 }
-            } finally {
-                conn.disconnect()
             }
         }.onFailure { err ->
             Log.d(TAG, "Translation request failed ($srcLang|en): ${err.message}")
@@ -262,12 +270,19 @@ object LyricsTranslator {
 
     private fun saveCache(file: File, map: Map<String, String>) {
         runCatching {
-            file.parentFile?.mkdirs()
+            val dir = file.parentFile ?: return
+            dir.mkdirs()
             val json = JSONObject()
             for ((k, v) in map) {
                 if (v.isNotBlank()) json.put(k, v)
             }
             file.writeText(json.toString(), Charsets.UTF_8)
+            val files = dir.listFiles() ?: return
+            if (files.size > MAX_CACHE_FILES) {
+                files.sortedBy { it.lastModified() }
+                    .take(files.size - MAX_CACHE_FILES)
+                    .forEach { it.delete() }
+            }
         }
     }
 

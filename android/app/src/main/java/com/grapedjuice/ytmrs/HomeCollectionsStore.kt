@@ -1,10 +1,12 @@
 package com.grapedjuice.ytmrs
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.ytm_android_bindings.CardItem
 
+@Immutable
 data class HomeCdPlaylist(
     val id: String,
     val title: String,

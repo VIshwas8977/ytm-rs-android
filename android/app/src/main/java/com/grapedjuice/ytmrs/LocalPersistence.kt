@@ -22,10 +22,12 @@ internal data class SavedPlaybackSnapshot(
  */
 internal object LocalPersistence {
     private const val PLAYLISTS_CACHE_FILE = "library_playlists_cache.json"
+    private const val ALBUMS_CACHE_FILE = "library_albums_cache.json"
+    private const val ARTISTS_CACHE_FILE = "library_artists_cache.json"
     private const val LAST_TRACK_FILE = "last_playback_state.json"
 
-    fun loadCachedPlaylists(context: Context): List<CardItem> {
-        val file = File(context.applicationContext.filesDir, PLAYLISTS_CACHE_FILE)
+    private fun loadCards(context: Context, fileName: String): List<CardItem> {
+        val file = File(context.applicationContext.filesDir, fileName)
         if (!file.isFile) return emptyList()
         return runCatching {
             val arr = JSONArray(file.readText())
@@ -51,7 +53,7 @@ internal object LocalPersistence {
         }.getOrDefault(emptyList())
     }
 
-    fun saveCachedPlaylists(context: Context, items: List<CardItem>) {
+    private fun saveCards(context: Context, fileName: String, items: List<CardItem>) {
         runCatching {
             val arr = JSONArray()
             items.filter { it.id.isNotBlank() }.distinctBy { it.id }.forEach { card ->
@@ -66,13 +68,29 @@ internal object LocalPersistence {
                     }
                 )
             }
-            File(context.applicationContext.filesDir, PLAYLISTS_CACHE_FILE).writeText(arr.toString())
+            File(context.applicationContext.filesDir, fileName).writeText(arr.toString())
         }
     }
 
+    fun loadCachedPlaylists(context: Context): List<CardItem> = loadCards(context, PLAYLISTS_CACHE_FILE)
+    fun saveCachedPlaylists(context: Context, items: List<CardItem>) = saveCards(context, PLAYLISTS_CACHE_FILE, items)
+
+    fun loadCachedAlbums(context: Context): List<CardItem> = loadCards(context, ALBUMS_CACHE_FILE)
+    fun saveCachedAlbums(context: Context, items: List<CardItem>) = saveCards(context, ALBUMS_CACHE_FILE, items)
+
+    fun loadCachedArtists(context: Context): List<CardItem> = loadCards(context, ARTISTS_CACHE_FILE)
+    fun saveCachedArtists(context: Context, items: List<CardItem>) = saveCards(context, ARTISTS_CACHE_FILE, items)
+
     fun clearCachedPlaylists(context: Context) {
+        clearAllLibraryCaches(context)
+    }
+
+    fun clearAllLibraryCaches(context: Context) {
         runCatching {
-            File(context.applicationContext.filesDir, PLAYLISTS_CACHE_FILE).delete()
+            val dir = context.applicationContext.filesDir
+            File(dir, PLAYLISTS_CACHE_FILE).delete()
+            File(dir, ALBUMS_CACHE_FILE).delete()
+            File(dir, ARTISTS_CACHE_FILE).delete()
         }
     }
 

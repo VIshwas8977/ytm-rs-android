@@ -2,6 +2,28 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.26
+- **Jam (listen together):** added a Jam button right beside the Profile button in the top bar (shows a live green dot when connected).
+- Host a room with a generated **6-character alphanumeric code** (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`) and a **shareable invite link** (with Copy code & Share link buttons plus deep-link intent filters for `ytmrs://jam?c=...` and `https://grapedjuice.github.io/ytm-rs/jam/?c=...`).
+- Join by typing/pasting a 6-character code, Morphe `JM` code, or invite link.
+- Real-time playback, queue, and drift sync (`2.5s` threshold + RTT-filtered clock offset + 4s host tick heartbeat) over the stateless relay (`wss://ytm-rs-jam.grapedjuice.workers.dev`) — zero audio, cookies, or auth tokens leave your device.
+- Host toggles for **Guests can control playback** and **Guests can add songs**, live listener list, and End/Leave jam (keeps music playing locally).
+- **Privacy-first optimizations:**
+  - **Shared `OkHttpClient` pool** (`YtmApplication.sharedHttpClient`) reused across Coil, ExoPlayer, and Jam for fewer threads and faster TLS reuse.
+  - **30s RAM back-buffer** (`DefaultLoadControl.setBackBuffer`) so swiping back on the timeline replays straight from memory with zero extra data.
+  - **Low-memory cache trimming** (`onTrimMemory` / `onLowMemory`) to trim Coil & audio chunk RAM caches so background playback stays alive longer.
+  - **Offline Library Albums & Artists caches** (`library_albums_cache.json`, `library_artists_cache.json`) for instant cold-boot Library & CD deck loading.
+  - **Bounded LRU pruning** on the local lyrics translation cache (`150` files max, cleared via **Settings → Clear local caches**).
+  - **Short-TTL Search suggestions cache** (`40` queries / `2 min` in memory) to skip duplicate requests when backspacing.
+  - **On-device Sleep Timer** (`15m`, `30m`, `45m`, `60m`, `End of song`) in **Settings → Audio & Playback** with a smooth 10-second volume fade-out.
+  - **Shared `OkHttpClient` in `LyricsTranslator.kt`** (replaces `HttpURLConnection`).
+  - **Compose `@Immutable` annotations** on hot state models (`AppSettings`, `HomeCdPlaylist`, `JamUiState`, `LyricsEnhancements`, `DynamicGradientPalette`).
+  - **Cache storage breakdown & selective clear** (`Audio chunks`, `Album artwork`, `Lyrics translations`) in **Settings → Privacy & Caches**.
+  - **Battery-friendly Jam heartbeat** (`4s` while playing, `20s` when paused).
+  - **Unplayable track auto-skip safeguard** (up to 3 consecutive skips inside a queue after HLS fallback fails).
+  - **Low-RAM Gradle defaults** (`kotlin.compiler.execution.strategy=in-process`, `-XX:MaxMetaspaceSize=448m`, `-XX:+UseSerialGC`).
+- **Native Ambilight glow toggle** (inspired by `youtube-ambilight`): toggle on/off with **Subtle / Medium / Vivid** intensity under **Settings → Lyrics & Appearance**. Projects real edge-matched blurred album art diffusion behind the **Now Playing** cover art on Android 12+ (`BlurredEdgeTreatment.Unbounded`), with a layered radial-gradient fallback on Android 8–11.
+
 ## v0.4.2-android.25
 - **Albums in the Home 3D CD carousel:** added **Playlists / Albums** tabs inside the `+` **Add to CD deck** picker sheet so saved albums can be added, reordered, and removed alongside playlists.
 - Persists `isAlbum` on `HomeCdPlaylist` (backwards-compatible with existing saved playlists), opens the album page when tapping an album CD case, and plays the album via `bridge.album(id)` when tapping the bottom-left Play button.

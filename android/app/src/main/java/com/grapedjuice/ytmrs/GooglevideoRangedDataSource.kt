@@ -349,6 +349,14 @@ internal class GooglevideoRangedDataSource(
             }
         }
 
+        fun trimMemoryCache(half: Boolean = false) {
+            if (half) {
+                ChunkCache.trimToSize(ChunkCache.maxSize() / 2)
+            } else {
+                ChunkCache.evictAll()
+            }
+        }
+
         private fun cancelStalePrefetches(keepPrefixes: Set<String>) {
             val keysToDrop = inFlight.keys.filter { key ->
                 keepPrefixes.none { prefix -> key.startsWith("$prefix#") }

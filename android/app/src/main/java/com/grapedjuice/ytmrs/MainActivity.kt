@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -206,6 +207,7 @@ data class PlayerUiState(
     val updateState: AppUpdateState = AppUpdateState(),
     val showUpdatePrompt: Boolean = false,
     val pendingPlaylistTitle: String? = null,
+    val jamState: JamUiState = JamUiState(),
 )
 
 class MainViewModel(
@@ -243,7 +245,16 @@ class MainViewModel(
     private var connectingDeferred: CompletableDeferred<MediaController>? = null
     private var activeTrackList: List<TrackItem> = emptyList()
     private var suggestJob: kotlinx.coroutines.Job? = null
+    private val suggestionCache = object : LinkedHashMap<String, Pair<Long, SearchSuggestionsInfo>>(40, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, SearchSuggestionsInfo>>?): Boolean =
+            size > 40
+    }
     private var autoRadioJob: kotlinx.coroutines.Job? = null
+    private var jamClient: JamClient? = null
+    private var jamTickJob: kotlinx.coroutines.Job? = null
+    private val jamAddedBy = mutableMapOf<String, String>()
+    @Volatile
+    private var isApplyingJamState: Boolean = false
     @Volatile
     private var isUiForeground: Boolean = true
 
@@ -263,6 +274,9 @@ class MainViewModel(
             _state.update {
                 if (isPlaying) it.copy(isPlaying = true, error = null) else it.copy(isPlaying = false)
             }
+            if (!isApplyingJamState) {
+                broadcastJamStateIfHost()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -277,6 +291,9 @@ class MainViewModel(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             controller?.let { syncQueueFromController(it) }
+            if (!isApplyingJamState) {
+                broadcastJamStateIfHost()
+            }
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -325,20 +342,34 @@ class MainViewModel(
         val bannerDismissed = application
             .getSharedPreferences("ytm_rs_prefs", Context.MODE_PRIVATE)
             .getBoolean("notif_banner_dismissed", false)
-        if (bannerDismissed) {
-            _state.update { it.copy(notificationBannerDismissed = true) }
+        val initialJamName = JamProtocol.loadDisplayName(application, null)
+        _state.update {
+            it.copy(
+                notificationBannerDismissed = bannerDismissed,
+                jamState = it.jamState.copy(displayName = initialJamName),
+            )
         }
 
         DownloadsStore.getPendingPlaylistTitle(application)?.let { pendingTitle ->
             _state.update { it.copy(pendingPlaylistTitle = pendingTitle) }
         }
 
-        // Show cached Library playlists immediately (including offline / before refresh).
+        // Show cached Library playlists, albums, and artists immediately (including offline / before refresh).
         val cachedPlaylists = LocalPersistence.loadCachedPlaylists(application)
-        if (cachedPlaylists.isNotEmpty()) {
+        val cachedAlbums = LocalPersistence.loadCachedAlbums(application)
+        val cachedArtists = LocalPersistence.loadCachedArtists(application)
+        if (cachedPlaylists.isNotEmpty() || cachedAlbums.isNotEmpty() || cachedArtists.isNotEmpty()) {
             _state.update {
                 it.copy(
-                    playlistsState = LibrarySectionState(loaded = false, data = cachedPlaylists)
+                    playlistsState = if (cachedPlaylists.isNotEmpty()) {
+                        LibrarySectionState(loaded = false, data = cachedPlaylists)
+                    } else it.playlistsState,
+                    albumsState = if (cachedAlbums.isNotEmpty()) {
+                        LibrarySectionState(loaded = false, data = cachedAlbums)
+                    } else it.albumsState,
+                    artistsState = if (cachedArtists.isNotEmpty()) {
+                        LibrarySectionState(loaded = false, data = cachedArtists)
+                    } else it.artistsState,
                 )
             }
         }
@@ -509,11 +540,20 @@ class MainViewModel(
         suggestJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
+        val cacheKey = trimmed.lowercase()
+        val cachedEntry = synchronized(suggestionCache) { suggestionCache[cacheKey] }
+        if (cachedEntry != null && System.currentTimeMillis() - cachedEntry.first < 120_000L) {
+            _state.update { it.copy(searchSuggestions = cachedEntry.second) }
+            return
+        }
         suggestJob = viewModelScope.launch {
             kotlinx.coroutines.delay(180L)
             val res = runCatching {
                 withContext(Dispatchers.IO) { bridge.searchSuggestions(trimmed) }
             }.getOrNull() ?: return@launch
+            synchronized(suggestionCache) {
+                suggestionCache[cacheKey] = System.currentTimeMillis() to res
+            }
             if (_state.value.query.trim() == trimmed && _state.value.showSuggestions) {
                 _state.update { it.copy(searchSuggestions = res) }
             }
@@ -1166,6 +1206,7 @@ class MainViewModel(
                 viewModelScope.launch {
                     runCatching { withContext(Dispatchers.IO) { bridge.savedAlbums() } }
                         .onSuccess { items ->
+                            LocalPersistence.saveCachedAlbums(application, items)
                             _state.update {
                                 it.copy(albumsState = LibrarySectionState(loaded = true, data = items))
                             }
@@ -1190,6 +1231,7 @@ class MainViewModel(
                 viewModelScope.launch {
                     runCatching { withContext(Dispatchers.IO) { bridge.subscribedArtists() } }
                         .onSuccess { items ->
+                            LocalPersistence.saveCachedArtists(application, items)
                             _state.update {
                                 it.copy(artistsState = LibrarySectionState(loaded = true, data = items))
                             }
@@ -2068,6 +2110,16 @@ class MainViewModel(
     }
 
     fun playNext(track: TrackItem) {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestQueue) {
+                jamClient?.request(JamCmd.Next(track))
+                android.widget.Toast.makeText(application, "Queued \"${track.title}\" next in Jam", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(application, "The host turned off adding songs", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.Main) {
@@ -2078,6 +2130,7 @@ class MainViewModel(
                         val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
                         mc.addMediaItem(insertIndex, TrackMediaMapper.buildQueuedMediaItem(track))
                         _state.update { it.copy(statusNote = "Playing \"${track.title}\" next") }
+                        broadcastJamStateIfHost()
                     }
                 }
             }.onFailure { e ->
@@ -2087,6 +2140,16 @@ class MainViewModel(
     }
 
     fun addToQueue(track: TrackItem) {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestQueue) {
+                jamClient?.request(JamCmd.Add(track))
+                android.widget.Toast.makeText(application, "Added \"${track.title}\" to Jam queue", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(application, "The host turned off adding songs", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.Main) {
@@ -2096,6 +2159,7 @@ class MainViewModel(
                     } else {
                         mc.addMediaItem(TrackMediaMapper.buildQueuedMediaItem(track))
                         _state.update { it.copy(statusNote = "Added \"${track.title}\" to queue") }
+                        broadcastJamStateIfHost()
                     }
                 }
             }.onFailure { e ->
@@ -2109,6 +2173,10 @@ class MainViewModel(
     }
 
     fun stopPlaybackAndClear() {
+        jamTickJob?.cancel()
+        jamTickJob = null
+        jamClient?.leaveRoom()
+        jamClient = null
         controller?.run {
             playWhenReady = false
             stop()
@@ -2190,7 +2258,9 @@ class MainViewModel(
                 StreamHeaderRegistry.clear()
                 GooglevideoRangedDataSource.clearAllCaches()
                 clearSongPaletteCache()
-                LocalPersistence.clearCachedPlaylists(application)
+                LocalPersistence.clearAllLibraryCaches(application)
+                LyricsTranslator.clearCache(application)
+                synchronized(suggestionCache) { suggestionCache.clear() }
                 runCatching {
                     val loader = application.imageLoader
                     loader.memoryCache?.clear()
@@ -2262,11 +2332,21 @@ class MainViewModel(
     }
 
     fun jumpToQueueIndex(index: Int) {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl) {
+                jamClient?.request(JamCmd.Jump(index))
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can control playback", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val mc = controller ?: return
         if (index !in 0 until mc.mediaItemCount) return
         mc.seekTo(index, 0L)
         mc.prepare()
         mc.play()
+        broadcastJamStateIfHost()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -2452,6 +2532,15 @@ class MainViewModel(
     }
 
     fun togglePlayPause() {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl) {
+                jamClient?.request(JamCmd.Toggle)
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can control playback", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val mc = controller ?: return
         if (mc.isPlaying) {
             mc.pause()
@@ -2461,19 +2550,455 @@ class MainViewModel(
     }
 
     fun skipNext() {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl) {
+                jamClient?.request(JamCmd.Skip)
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can control playback", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         controller?.seekToNext()
     }
 
     fun skipPrevious() {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl) {
+                jamClient?.request(JamCmd.Prev)
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can control playback", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         controller?.seekToPrevious()
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs)
-        _positionMs.value = positionMs
+        val clamped = positionMs.coerceAtLeast(0L)
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl) {
+                jamClient?.request(JamCmd.Seek(clamped))
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can control playback", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        controller?.seekTo(clamped)
+        _positionMs.value = clamped
+        broadcastJamStateIfHost()
+    }
+
+    // ---- Jam (listen together) ----
+
+    fun openJamSheet() {
+        val currentName = _state.value.jamState.displayName
+        val fallbackName = _state.value.account?.name
+        val resolvedName = if (currentName == "Guest" && !fallbackName.isNullOrBlank()) {
+            fallbackName.take(24)
+        } else currentName
+        _state.update {
+            it.copy(
+                jamState = it.jamState.copy(
+                    showSheet = true,
+                    displayName = resolvedName,
+                    error = null,
+                    notice = null,
+                )
+            )
+        }
+    }
+
+    fun dismissJamSheet() {
+        _state.update { it.copy(jamState = it.jamState.copy(showSheet = false)) }
+    }
+
+    fun updateJamDisplayName(name: String) {
+        val clean = name.take(24)
+        JamProtocol.saveDisplayName(application, clean)
+        _state.update { it.copy(jamState = it.jamState.copy(displayName = clean)) }
+    }
+
+    fun hostJam() {
+        val code = JamProtocol.generateCode()
+        connectJam(code = code, create = true)
+    }
+
+    fun joinJam(rawCodeOrLink: String) {
+        val normalized = JamProtocol.normalizeCode(rawCodeOrLink)
+        if (normalized == null) {
+            _state.update {
+                it.copy(
+                    jamState = it.jamState.copy(
+                        showSheet = true,
+                        error = "Codes are 6 letters and numbers (or paste a valid invite link).",
+                    )
+                )
+            }
+            return
+        }
+        connectJam(code = normalized, create = false)
+    }
+
+    private fun connectJam(code: String, create: Boolean) {
+        jamTickJob?.cancel()
+        jamTickJob = null
+        jamClient?.leaveRoom()
+        jamClient = null
+        jamAddedBy.clear()
+
+        val name = _state.value.jamState.displayName.trim().ifBlank {
+            _state.value.account?.name?.trim()?.takeIf { it.isNotBlank() } ?: "Guest"
+        }.take(24)
+        JamProtocol.saveDisplayName(application, name)
+
+        _state.update {
+            it.copy(
+                jamState = it.jamState.copy(
+                    showSheet = true,
+                    status = JamConnectionStatus.CONNECTING,
+                    code = code,
+                    displayName = name,
+                    error = null,
+                    notice = null,
+                    members = emptyList(),
+                    youId = null,
+                    hostId = null,
+                )
+            )
+        }
+
+        val client = JamClient(
+            code = code,
+            initialCreate = create,
+            displayName = name,
+            onEvent = ::handleJamEvent,
+        )
+        jamClient = client
+        client.start()
+    }
+
+    fun leaveOrEndJam() {
+        val isHost = _state.value.jamState.isHost
+        jamTickJob?.cancel()
+        jamTickJob = null
+        val client = jamClient
+        jamClient = null
+        jamAddedBy.clear()
+        if (isHost) {
+            client?.endRoom()
+        } else {
+            client?.leaveRoom()
+        }
+        _state.update {
+            it.copy(
+                jamState = it.jamState.copy(
+                    status = JamConnectionStatus.IDLE,
+                    code = null,
+                    youId = null,
+                    hostId = null,
+                    members = emptyList(),
+                    error = null,
+                    notice = null,
+                )
+            )
+        }
+    }
+
+    fun setJamGuestControl(enabled: Boolean) {
+        val cur = _state.value.jamState
+        if (!cur.isActive || !cur.isHost) return
+        _state.update { it.copy(jamState = it.jamState.copy(guestControl = enabled)) }
+        jamClient?.setControl(control = enabled, queue = cur.guestQueue)
+    }
+
+    fun setJamGuestQueue(enabled: Boolean) {
+        val cur = _state.value.jamState
+        if (!cur.isActive || !cur.isHost) return
+        _state.update { it.copy(jamState = it.jamState.copy(guestQueue = enabled)) }
+        jamClient?.setControl(control = cur.guestControl, queue = enabled)
+    }
+
+    private fun handleJamEvent(event: JamEvent) {
+        when (event) {
+            is JamEvent.Welcome -> {
+                val nowHost = event.you == event.host
+                _state.update {
+                    it.copy(
+                        jamState = it.jamState.copy(
+                            status = JamConnectionStatus.CONNECTED,
+                            youId = event.you,
+                            hostId = event.host,
+                            guestControl = event.control,
+                            guestQueue = event.queue,
+                            members = event.members,
+                            error = null,
+                            notice = if (nowHost) "Jam started! Share the code or link." else "Joined jam room",
+                        )
+                    )
+                }
+                if (nowHost) {
+                    broadcastJamStateIfHost()
+                    startJamTickLoop()
+                } else {
+                    jamTickJob?.cancel()
+                    jamTickJob = null
+                }
+            }
+
+            is JamEvent.Members -> {
+                val wasHost = _state.value.jamState.isHost
+                val youId = _state.value.jamState.youId
+                val nowHost = youId != null && youId == event.host
+                _state.update {
+                    it.copy(
+                        jamState = it.jamState.copy(
+                            hostId = event.host,
+                            members = event.members,
+                            notice = if (!wasHost && nowHost) "You're the host now" else it.jamState.notice,
+                        )
+                    )
+                }
+                if (!wasHost && nowHost) {
+                    broadcastJamStateIfHost()
+                    startJamTickLoop()
+                }
+            }
+
+            is JamEvent.Control -> {
+                _state.update {
+                    it.copy(
+                        jamState = it.jamState.copy(
+                            guestControl = event.on,
+                            guestQueue = event.queue,
+                        )
+                    )
+                }
+            }
+
+            is JamEvent.State -> {
+                if (!_state.value.jamState.isHost) {
+                    applyIncomingJamState(event.state, event.receivedAtMs)
+                }
+            }
+
+            is JamEvent.Tick -> {
+                if (!_state.value.jamState.isHost) {
+                    applyIncomingJamTick(event.tick, event.receivedAtMs)
+                }
+            }
+
+            is JamEvent.Req -> {
+                if (_state.value.jamState.isHost) {
+                    handleHostJamReq(event.name, event.cmd)
+                }
+            }
+
+            is JamEvent.Notice -> {
+                _state.update { it.copy(jamState = it.jamState.copy(notice = event.message)) }
+                android.widget.Toast.makeText(application, event.message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+
+            JamEvent.Reconnecting -> {
+                _state.update {
+                    it.copy(jamState = it.jamState.copy(status = JamConnectionStatus.RECONNECTING))
+                }
+            }
+
+            is JamEvent.Closed -> {
+                jamTickJob?.cancel()
+                jamTickJob = null
+                jamClient = null
+                _state.update {
+                    it.copy(
+                        jamState = it.jamState.copy(
+                            status = JamConnectionStatus.IDLE,
+                            code = null,
+                            youId = null,
+                            hostId = null,
+                            members = emptyList(),
+                            error = event.message,
+                            notice = null,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startJamTickLoop() {
+        jamTickJob?.cancel()
+        jamTickJob = viewModelScope.launch(Dispatchers.Main) {
+            while (_state.value.jamState.isActive && _state.value.jamState.isHost) {
+                val isPlayingNow = controller?.isPlaying == true
+                // Battery-friendly cadence: 4s while playing, slow 20s keepalive when paused.
+                kotlinx.coroutines.delay(if (isPlayingNow) 4_000L else 20_000L)
+                val mc = controller ?: continue
+                val vid = _state.value.currentTrack?.id.orEmpty()
+                if (vid.isNotEmpty()) {
+                    jamClient?.sendTick(
+                        JamTick(
+                            vid = vid,
+                            posMs = mc.currentPosition.coerceAtLeast(0L),
+                            playing = mc.isPlaying,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun broadcastJamStateIfHost() {
+        val jam = _state.value.jamState
+        if (!jam.isActive || !jam.isHost) return
+        val client = jamClient ?: return
+        val mc = controller ?: return
+        val queueTracks = buildList {
+            for (i in 0 until mc.mediaItemCount) {
+                TrackMediaMapper.toTrackItem(mc.getMediaItemAt(i))?.let(::add)
+            }
+        }
+        val currentIdx = mc.currentMediaItemIndex.coerceIn(0, (queueTracks.size - 1).coerceAtLeast(0))
+        val vid = queueTracks.getOrNull(currentIdx)?.id ?: _state.value.currentTrack?.id.orEmpty()
+        client.sendState(
+            JamRoomState(
+                queue = queueTracks,
+                index = currentIdx,
+                vid = vid,
+                posMs = mc.currentPosition.coerceAtLeast(0L),
+                playing = mc.isPlaying,
+                by = jamAddedBy.toMap(),
+            )
+        )
+    }
+
+    private fun handleHostJamReq(guestName: String, cmd: JamCmd) {
+        val mc = controller ?: return
+        when (cmd) {
+            is JamCmd.Add -> {
+                jamAddedBy[cmd.track.id] = guestName
+                if (mc.mediaItemCount == 0) {
+                    playTrack(cmd.track)
+                } else {
+                    mc.addMediaItem(TrackMediaMapper.buildQueuedMediaItem(cmd.track))
+                    broadcastJamStateIfHost()
+                }
+                android.widget.Toast.makeText(application, "$guestName added \"${cmd.track.title}\"", android.widget.Toast.LENGTH_SHORT).show()
+            }
+
+            is JamCmd.Next -> {
+                jamAddedBy[cmd.track.id] = guestName
+                if (mc.mediaItemCount == 0 || cmd.now) {
+                    playTrack(cmd.track)
+                } else {
+                    val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+                    mc.addMediaItem(insertIdx, TrackMediaMapper.buildQueuedMediaItem(cmd.track))
+                    broadcastJamStateIfHost()
+                }
+                android.widget.Toast.makeText(application, "$guestName queued \"${cmd.track.title}\" next", android.widget.Toast.LENGTH_SHORT).show()
+            }
+
+            JamCmd.Toggle -> {
+                if (mc.isPlaying) mc.pause() else mc.play()
+                broadcastJamStateIfHost()
+            }
+
+            JamCmd.Skip -> {
+                mc.seekToNext()
+                broadcastJamStateIfHost()
+            }
+
+            JamCmd.Prev -> {
+                mc.seekToPrevious()
+                broadcastJamStateIfHost()
+            }
+
+            is JamCmd.Seek -> {
+                mc.seekTo(cmd.posMs.coerceAtLeast(0L))
+                _positionMs.value = cmd.posMs.coerceAtLeast(0L)
+                broadcastJamStateIfHost()
+            }
+
+            is JamCmd.Jump -> {
+                if (cmd.index in 0 until mc.mediaItemCount) {
+                    mc.seekTo(cmd.index, 0L)
+                    mc.prepare()
+                    broadcastJamStateIfHost()
+                }
+            }
+        }
+    }
+
+    private fun applyIncomingJamState(room: JamRoomState, receivedAtMs: Long) {
+        if (room.queue.isEmpty()) return
+        val elapsed = if (room.playing) (System.currentTimeMillis() - receivedAtMs).coerceAtLeast(0L) else 0L
+        val targetPos = (room.posMs + elapsed).coerceAtLeast(0L)
+        val safeIdx = room.index.coerceIn(0, room.queue.lastIndex)
+        val targetTrack = room.queue[safeIdx]
+
+        viewModelScope.launch(Dispatchers.Main) {
+            isApplyingJamState = true
+            try {
+                val mc = awaitController()
+                val existingIds = buildList {
+                    for (i in 0 until mc.mediaItemCount) {
+                        TrackMediaMapper.toTrackItem(mc.getMediaItemAt(i))?.id?.let(::add)
+                    }
+                }
+                val incomingIds = room.queue.map { it.id }
+                if (existingIds != incomingIds) {
+                    val items = room.queue.map { TrackMediaMapper.buildQueuedMediaItem(it) }
+                    mc.setMediaItems(items, safeIdx, targetPos)
+                    mc.prepare()
+                    _state.update { it.copy(currentTrack = targetTrack) }
+                } else {
+                    if (mc.currentMediaItemIndex != safeIdx) {
+                        mc.seekTo(safeIdx, targetPos)
+                    } else if (kotlin.math.abs(mc.currentPosition - targetPos) > 2_500L) {
+                        mc.seekTo(targetPos)
+                    }
+                }
+                mc.playWhenReady = room.playing
+                if (room.playing && !mc.isPlaying) {
+                    mc.play()
+                } else if (!room.playing && mc.isPlaying) {
+                    mc.pause()
+                }
+                _positionMs.value = targetPos
+            } finally {
+                isApplyingJamState = false
+            }
+        }
+    }
+
+    private fun applyIncomingJamTick(tick: JamTick, receivedAtMs: Long) {
+        val elapsed = if (tick.playing) (System.currentTimeMillis() - receivedAtMs).coerceAtLeast(0L) else 0L
+        val targetPos = (tick.posMs + elapsed).coerceAtLeast(0L)
+        val mc = controller ?: return
+        isApplyingJamState = true
+        try {
+            if (tick.vid.isNotEmpty() && _state.value.currentTrack?.id == tick.vid) {
+                if (kotlin.math.abs(mc.currentPosition - targetPos) > 2_500L) {
+                    mc.seekTo(targetPos)
+                    _positionMs.value = targetPos
+                }
+            }
+            if (tick.playing && !mc.isPlaying) {
+                mc.play()
+            } else if (!tick.playing && mc.isPlaying) {
+                mc.pause()
+            }
+        } finally {
+            isApplyingJamState = false
+        }
     }
 
     override fun onCleared() {
+        jamTickJob?.cancel()
+        jamClient?.leaveRoom()
+        jamClient = null
         if (PlaybackSkipBridge.onSkipRequested === skipCallback) {
             PlaybackSkipBridge.onSkipRequested = null
         }
@@ -2517,6 +3042,7 @@ class MainActivity : ComponentActivity() {
 
         maybeRequestNotificationPermissionOnLaunch()
         handleSearchIntent(intent)
+        handleJamIntent(intent)
 
         setContent {
             MaterialTheme(colorScheme = YtmDarkColorScheme) {
@@ -2547,6 +3073,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleSearchIntent(intent)
+        handleJamIntent(intent)
     }
 
     override fun onResume() {
@@ -2568,6 +3095,13 @@ class MainActivity : ComponentActivity() {
             viewModel.updateQuery(q)
             viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
         }
+    }
+
+    private fun handleJamIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        val codeParam = data.getQueryParameter("c") ?: data.getQueryParameter("code") ?: return
+        val normalized = JamProtocol.normalizeCode(codeParam) ?: return
+        viewModel.joinJam(normalized)
     }
 
     private fun maybeRequestNotificationPermissionOnLaunch() {
@@ -2998,6 +3532,29 @@ fun YtmScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Box {
+                            IconButton(
+                                onClick = viewModel::openJamSheet,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Group,
+                                    contentDescription = "Jam (listen together)",
+                                    tint = if (state.jamState.isActive) YtmPalette.RedAccent else YtmPalette.TextPrimary,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            if (state.jamState.isActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 5.dp, end = 4.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4ADE80))
+                                )
+                            }
+                        }
                         AccountPill(
                             account = state.account,
                             isSigningIn = state.isSigningIn,
@@ -3435,6 +3992,8 @@ fun YtmScreen(
                     shuffleEnabled = state.shuffleEnabled,
                     repeatMode = state.repeatMode,
                     queueCount = state.queue.size,
+                    ambilightEnabled = state.settings.ambilightEnabled,
+                    ambilightIntensity = state.settings.ambilightIntensity,
                     onDismiss = viewModel::dismissNowPlaying,
                     onToggleLike = viewModel::toggleCurrentTrackLike,
                     onTogglePlayPause = viewModel::togglePlayPause,
@@ -3476,6 +4035,19 @@ fun YtmScreen(
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onPrevious = viewModel::skipPrevious,
                 onNext = viewModel::skipNext,
+            )
+        }
+
+        if (state.jamState.showSheet) {
+            JamBottomSheet(
+                state = state.jamState,
+                onDismiss = viewModel::dismissJamSheet,
+                onUpdateDisplayName = viewModel::updateJamDisplayName,
+                onHostJam = viewModel::hostJam,
+                onJoinJam = viewModel::joinJam,
+                onSetGuestControl = viewModel::setJamGuestControl,
+                onSetGuestQueue = viewModel::setJamGuestQueue,
+                onLeaveOrEnd = viewModel::leaveOrEndJam,
             )
         }
     }
