@@ -1,5 +1,6 @@
 package com.grapedjuice.ytmrs
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.LibraryAddCheck
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -420,7 +423,9 @@ fun CollectionDetailScreen(
     onLoadMore: () -> Unit,
     onEditPlaylist: () -> Unit,
     onDeletePlaylist: () -> Unit,
-    onSaveCollection: (String, Boolean) -> Unit,
+    isSavedInLibrary: Boolean = false,
+    isSavingToLibrary: Boolean = false,
+    onSaveCollection: (CollectionDetailInfo, Boolean) -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
     onRemoveFromPlaylist: (CollectionTrackItem) -> Unit,
     onLikeTrack: (TrackItem) -> Unit,
@@ -444,7 +449,7 @@ fun CollectionDetailScreen(
         }
     }
     val tracks = remember(visibleEntries) { visibleEntries.map { it.track } }
-    var isSavedLocally by remember(detail.id) { mutableStateOf(false) }
+    val canSaveToLibrary = !detail.owned && (detail.saveId != null || !detail.isAlbum)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -468,17 +473,30 @@ fun CollectionDetailScreen(
                 IconButton(onClick = onEditPlaylist) {
                     Icon(Icons.Default.Edit, contentDescription = "Edit playlist")
                 }
-            } else {
-                val saveTarget = detail.saveId ?: detail.id.takeIf { !detail.isAlbum }
-                if (saveTarget != null) {
-                    IconButton(onClick = {
-                        val next = !isSavedLocally
-                        isSavedLocally = next
-                        onSaveCollection(saveTarget, next)
-                    }) {
+            } else if (canSaveToLibrary) {
+                IconButton(
+                    enabled = !isSavingToLibrary,
+                    onClick = { onSaveCollection(detail, !isSavedInLibrary) },
+                ) {
+                    if (isSavingToLibrary) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    } else {
                         Icon(
-                            imageVector = if (isSavedLocally) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (isSavedLocally) "Remove from library" else "Save to library",
+                            imageVector = if (isSavedInLibrary) {
+                                Icons.Default.LibraryAddCheck
+                            } else {
+                                Icons.Default.LibraryAdd
+                            },
+                            contentDescription = if (isSavedInLibrary) {
+                                "Remove from library"
+                            } else {
+                                "Add to library"
+                            },
+                            tint = if (isSavedInLibrary) YtmPalette.RedAccent else Color.White,
                         )
                     }
                 }
@@ -609,6 +627,56 @@ fun CollectionDetailScreen(
                     onPlay = { onPlayTracks(tracks, 0) },
                     onShuffle = { onShuffleTracks(tracks) },
                 )
+                if (canSaveToLibrary) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        enabled = !isSavingToLibrary,
+                        onClick = { onSaveCollection(detail, !isSavedInLibrary) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isSavedInLibrary) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                Color.Transparent
+                            },
+                            contentColor = Color.White,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSavedInLibrary) Color.White.copy(alpha = 0.45f) else YtmPalette.GlassChipBorder,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isSavingToLibrary) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Saving to library…")
+                        } else {
+                            Icon(
+                                imageVector = if (isSavedInLibrary) {
+                                    Icons.Default.LibraryAddCheck
+                                } else {
+                                    Icons.Default.LibraryAdd
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isSavedInLibrary) {
+                                    if (detail.isAlbum) "Album in library" else "Playlist in library"
+                                } else {
+                                    if (detail.isAlbum) "Add album to library" else "Add playlist to library"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
 
             itemsIndexed(

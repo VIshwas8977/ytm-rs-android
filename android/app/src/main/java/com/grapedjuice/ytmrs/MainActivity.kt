@@ -20,6 +20,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -27,6 +30,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -63,8 +68,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -186,6 +197,8 @@ data class PlayerUiState(
     val addTracksToPlaylistTarget: Pair<String, List<TrackItem>>? = null,
     val playlistFindVisible: Boolean = false,
     val playlistFindQuery: String = "",
+    val savedCollectionOverrides: Map<String, Boolean> = emptyMap(),
+    val savingCollectionIds: Set<String> = emptySet(),
     val showLyricsSheet: Boolean = false,
     val lyricsState: LyricsUiState = LyricsUiState(),
     val settings: AppSettings = AppSettings(),
@@ -1805,28 +1818,103 @@ class MainViewModel(
         }
     }
 
-    fun toggleSaveCollection(playlistId: String, save: Boolean) {
+    private fun normalizeCollectionId(id: String): String =
+        id.trim().removePrefix("VL").removePrefix("MPSP")
+
+    fun isCollectionSaved(detail: CollectionDetailInfo): Boolean {
+        val state = _state.value
+        val detailKey = normalizeCollectionId(detail.id)
+        val saveKey = detail.saveId?.let(::normalizeCollectionId)
+        if (saveKey != null && state.savedCollectionOverrides.containsKey(saveKey)) {
+            return state.savedCollectionOverrides[saveKey] == true
+        }
+        if (state.savedCollectionOverrides.containsKey(detailKey)) {
+            return state.savedCollectionOverrides[detailKey] == true
+        }
+        val libraryCards = if (detail.isAlbum) {
+            state.albumsState.data.orEmpty()
+        } else {
+            state.playlistsState.data.orEmpty()
+        }
+        return libraryCards.any { card ->
+            val cardKey = normalizeCollectionId(card.id)
+            cardKey == detailKey || (saveKey != null && cardKey == saveKey)
+        }
+    }
+
+    fun isCollectionSaving(detail: CollectionDetailInfo): Boolean {
+        val saving = _state.value.savingCollectionIds
+        val detailKey = normalizeCollectionId(detail.id)
+        val saveKey = detail.saveId?.let(::normalizeCollectionId)
+        return detailKey in saving || (saveKey != null && saveKey in saving)
+    }
+
+    fun toggleSaveCollection(detail: CollectionDetailInfo, save: Boolean) {
         if (_state.value.account == null) {
             openLogin()
             return
         }
+        val rawTarget = detail.saveId?.takeIf { it.isNotBlank() }
+            ?: detail.id.takeIf { !detail.isAlbum && it.isNotBlank() }
+        if (rawTarget == null) {
+            val msg = "Couldn't add this album to your library (missing album playlist ID)."
+            _state.update { it.copy(detailError = msg) }
+            android.widget.Toast.makeText(application, msg, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cleanId = normalizeCollectionId(rawTarget)
+        val detailKey = normalizeCollectionId(detail.id)
+        _state.update {
+            it.copy(
+                savingCollectionIds = it.savingCollectionIds + cleanId + detailKey,
+                detailError = null,
+            )
+        }
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { bridge.saveCollection(playlistId, save) } }
+            runCatching { withContext(Dispatchers.IO) { bridge.saveCollection(cleanId, save) } }
                 .onSuccess {
-                    _state.update {
-                        it.copy(statusNote = if (save) "Saved to library" else "Removed from library")
+                    val label = if (save) {
+                        "Added \"${detail.title.ifBlank { if (detail.isAlbum) "album" else "playlist" }}\" to your library"
+                    } else {
+                        "Removed from your library"
                     }
                     _state.update {
+                        val overrides = it.savedCollectionOverrides.toMutableMap().apply {
+                            put(cleanId, save)
+                            put(detailKey, save)
+                        }
                         it.copy(
-                            playlistsState = it.playlistsState.copy(loaded = false),
-                            albumsState = it.albumsState.copy(loaded = false),
+                            statusNote = label,
+                            savedCollectionOverrides = overrides,
+                            savingCollectionIds = it.savingCollectionIds - cleanId - detailKey,
+                            playlistsState = if (!detail.isAlbum) {
+                                it.playlistsState.copy(loaded = false)
+                            } else {
+                                it.playlistsState
+                            },
+                            albumsState = if (detail.isAlbum) {
+                                it.albumsState.copy(loaded = false)
+                            } else {
+                                it.albumsState
+                            },
                         )
+                    }
+                    android.widget.Toast.makeText(application, label, android.widget.Toast.LENGTH_SHORT).show()
+                    if (detail.isAlbum) {
+                        ensureLibraryTabLoaded(LibrarySubTab.ALBUMS, force = true)
+                    } else {
+                        ensureLibraryTabLoaded(LibrarySubTab.PLAYLISTS, force = true)
                     }
                 }
                 .onFailure { err ->
+                    val msg = "Couldn't save to library: ${friendlyErrorMessage(err.message ?: err.javaClass.simpleName)}"
                     _state.update {
-                        it.copy(detailError = "Save failed: ${err.message ?: err.javaClass.simpleName}")
+                        it.copy(
+                            detailError = msg,
+                            savingCollectionIds = it.savingCollectionIds - cleanId - detailKey,
+                        )
                     }
+                    android.widget.Toast.makeText(application, msg, android.widget.Toast.LENGTH_LONG).show()
                 }
         }
     }
@@ -2788,6 +2876,7 @@ fun YtmScreen(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onPrevious = viewModel::skipPrevious,
                             onNext = viewModel::skipNext,
+                            onSeek = viewModel::seekTo,
                         )
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = YtmPalette.Hairline)
@@ -3047,6 +3136,8 @@ fun YtmScreen(
                         onLoadMore = viewModel::loadMoreCollectionDetail,
                         onEditPlaylist = { viewModel.openEditPlaylist(topDetail.detail) },
                         onDeletePlaylist = { viewModel.requestDeletePlaylist(topDetail.detail) },
+                        isSavedInLibrary = viewModel.isCollectionSaved(topDetail.detail),
+                        isSavingToLibrary = viewModel.isCollectionSaving(topDetail.detail),
                         onSaveCollection = viewModel::toggleSaveCollection,
                         onAddToPlaylist = viewModel::openAddToPlaylist,
                         onRemoveFromPlaylist = { item ->
@@ -3428,26 +3519,115 @@ private fun AccountPill(
 
 @Composable
 private fun MiniPlayerProgressTrack(
+    trackId: String,
     positionMsFlow: StateFlow<Long>,
     durationMs: Long,
+    onSeek: (Long) -> Unit,
+    onScrubPreviewChanged: (String?) -> Unit,
 ) {
     val positionMs by positionMsFlow.collectAsState()
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val density = LocalDensity.current
+    val pxPerFiveSeconds = with(density) { 30.dp.toPx() }.coerceAtLeast(1f)
+    val msPerPx = 5_000f / pxPerFiveSeconds
+
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var dragPreviewMs by remember(trackId) { mutableStateOf<Long?>(null) }
+
+    val latestPos by rememberUpdatedState(positionMs)
+    val latestDur by rememberUpdatedState(durationMs)
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestPreviewChanged by rememberUpdatedState(onScrubPreviewChanged)
+
+    val safeDur = durationMs.coerceAtLeast(1L)
+    val shownPos = (dragPreviewMs ?: positionMs).coerceIn(0L, safeDur)
+    val progress = if (durationMs > 0L) (shownPos.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
+    val isDragging = dragPreviewMs != null
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp)
-            .background(Color.White.copy(alpha = 0.14f))
+            .height(20.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(trackId, durationMs > 0L) {
+                if (durationMs <= 0L) return@pointerInput
+                detectTapGestures { offset ->
+                    val dur = latestDur
+                    if (dur <= 0L) return@detectTapGestures
+                    val fraction = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                    latestOnSeek((fraction * dur).toLong())
+                }
+            }
+            .pointerInput(trackId, durationMs > 0L) {
+                if (durationMs <= 0L) return@pointerInput
+                var anchorPosMs = 0L
+                var cumulativeDx = 0f
+
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        val dur = latestDur.coerceAtLeast(1L)
+                        anchorPosMs = latestPos.coerceIn(0L, dur)
+                        cumulativeDx = 0f
+                        dragPreviewMs = anchorPosMs
+                        latestPreviewChanged("${formatSecs(anchorPosMs / 1000L)} (0s)")
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val dur = latestDur.coerceAtLeast(1L)
+                        cumulativeDx += dragAmount
+                        val deltaMs = Math.round(cumulativeDx * msPerPx).toLong()
+                        val target = (anchorPosMs + deltaMs).coerceIn(0L, dur)
+                        dragPreviewMs = target
+                        val deltaSec = (target - anchorPosMs) / 1000L
+                        val sign = if (deltaSec >= 0L) "+${deltaSec}s" else "${deltaSec}s"
+                        latestPreviewChanged("${formatSecs(target / 1000L)} ($sign)")
+                    },
+                    onDragCancel = {
+                        dragPreviewMs = null
+                        latestPreviewChanged(null)
+                    },
+                    onDragEnd = {
+                        val target = dragPreviewMs
+                        val dur = latestDur
+                        dragPreviewMs = null
+                        latestPreviewChanged(null)
+                        if (target != null && dur > 0L) {
+                            latestOnSeek(target.coerceIn(0L, dur))
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.TopStart,
     ) {
+        val barHeight = if (isDragging) 4.dp else 2.dp
         Box(
             modifier = Modifier
-                .fillMaxWidth(progress)
-                .fillMaxHeight()
-                .background(YtmPalette.RedAccent)
-        )
+                .fillMaxWidth()
+                .height(barHeight)
+                .background(Color.White.copy(alpha = 0.16f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .fillMaxHeight()
+                    .background(YtmPalette.RedAccent)
+            )
+        }
+        if (isDragging) {
+            val thumbSize = 11.dp
+            val thumbSizePx = with(density) { thumbSize.toPx() }
+            val thumbOffsetX = ((progress * trackWidthPx) - (thumbSizePx / 2f))
+                .coerceIn(0f, (trackWidthPx - thumbSizePx).coerceAtLeast(0f))
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = thumbOffsetX
+                        translationY = with(density) { -3.5.dp.toPx() }
+                    }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
     }
 }
 
@@ -3463,50 +3643,99 @@ private fun MiniPlayerBar(
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
 ) {
     val barBg = lerp(YtmPalette.MiniPlayer, gradientPalette.topColor, 0.34f)
-    Column(
+    val swipeOffset = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val swipeThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val currentOnNext by rememberUpdatedState(onNext)
+    val currentOnPrevious by rememberUpdatedState(onPrevious)
+    var scrubPreviewLabel by remember(track.id) { mutableStateOf<String?>(null) }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(barBg)
-            .clickable(onClick = onExpandPlayer),
+            .background(barBg),
     ) {
-        MiniPlayerProgressTrack(
-            positionMsFlow = positionMsFlow,
-            durationMs = durationMs,
-        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .pointerInput(track.id) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                            coroutineScope.launch {
+                                swipeOffset.snapTo((totalDrag * 0.65f).coerceIn(-220f, 220f))
+                            }
+                        },
+                        onDragCancel = {
+                            totalDrag = 0f
+                            coroutineScope.launch {
+                                swipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
+                        },
+                        onDragEnd = {
+                            val dist = totalDrag
+                            totalDrag = 0f
+                            if (dist <= -swipeThresholdPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnNext()
+                            } else if (dist >= swipeThresholdPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnPrevious()
+                            }
+                            coroutineScope.launch {
+                                swipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
+                        },
+                    )
+                }
+                .clickable(onClick = onExpandPlayer)
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)
         ) {
-            AsyncImage(
-                model = highResArtworkUrl(track.thumbnailUrl, 240),
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(YtmPalette.SurfaceElevated),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = YtmPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    .weight(1f)
+                    .graphicsLayer {
+                        translationX = swipeOffset.value
+                        alpha = (1f - kotlin.math.abs(swipeOffset.value) / 360f).coerceIn(0.45f, 1f)
+                    },
+            ) {
+                AsyncImage(
+                    model = highResArtworkUrl(track.thumbnailUrl, 240),
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(YtmPalette.SurfaceElevated),
                 )
-                Text(
-                    text = track.artists,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = YtmPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = YtmPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = scrubPreviewLabel ?: track.artists,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (scrubPreviewLabel != null) Color.White else YtmPalette.TextSecondary,
+                        fontWeight = if (scrubPreviewLabel != null) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(onClick = onPrevious, modifier = Modifier.size(38.dp)) {
                 Icon(
@@ -3540,6 +3769,13 @@ private fun MiniPlayerBar(
                 )
             }
         }
+        MiniPlayerProgressTrack(
+            trackId = track.id,
+            positionMsFlow = positionMsFlow,
+            durationMs = durationMs,
+            onSeek = onSeek,
+            onScrubPreviewChanged = { scrubPreviewLabel = it },
+        )
     }
 }
 

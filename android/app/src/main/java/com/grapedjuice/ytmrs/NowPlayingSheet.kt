@@ -1,8 +1,13 @@
 package com.grapedjuice.ytmrs
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,8 +33,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +50,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import uniffi.ytm_android_bindings.TrackItem
 
 @Composable
@@ -130,10 +144,55 @@ fun NowPlayingOverlay(
 
             Spacer(Modifier.weight(0.6f))
 
+            val artworkSwipeOffset = remember { Animatable(0f) }
+            val coroutineScope = rememberCoroutineScope()
+            val haptic = LocalHapticFeedback.current
+            val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+            val currentOnNext by rememberUpdatedState(onNext)
+            val currentOnPrevious by rememberUpdatedState(onPrevious)
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
                     .aspectRatio(1f)
+                    .pointerInput(track.id) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                                coroutineScope.launch {
+                                    artworkSwipeOffset.snapTo((totalDrag * 0.48f).coerceIn(-180f, 180f))
+                                }
+                            },
+                            onDragCancel = {
+                                totalDrag = 0f
+                                coroutineScope.launch {
+                                    artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            },
+                            onDragEnd = {
+                                val dist = totalDrag
+                                totalDrag = 0f
+                                if (dist <= -swipeThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnNext()
+                                } else if (dist >= swipeThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnPrevious()
+                                }
+                                coroutineScope.launch {
+                                    artworkSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer {
+                        translationX = artworkSwipeOffset.value
+                        rotationZ = (artworkSwipeOffset.value / 55f).coerceIn(-4f, 4f)
+                        alpha = (1f - abs(artworkSwipeOffset.value) / 520f).coerceIn(0.65f, 1f)
+                    }
                     .clip(RoundedCornerShape(18.dp))
                     .background(YtmPalette.SurfaceElevated)
                     .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(18.dp)),
@@ -207,43 +266,13 @@ fun NowPlayingOverlay(
             Spacer(Modifier.height(14.dp))
 
             val positionMs by positionMsFlow.collectAsState()
-            var dragging by remember(track.id) { mutableStateOf<Float?>(null) }
-            val safeDur = durationMs.coerceAtLeast(1L)
-            val progress = dragging ?: (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
-
-            Slider(
-                value = progress,
-                enabled = durationMs > 0L,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { onSeek((it * durationMs).toLong()) }
-                    dragging = null
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
-                ),
-                modifier = Modifier.fillMaxWidth(),
+            SwipeSeekTimeline(
+                trackKey = track.id,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onSeekTo = onSeek,
+                secondaryLabelColor = YtmPalette.TextSecondary,
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val displayPos = dragging?.let { (it * durationMs).toLong() } ?: positionMs
-                Text(
-                    text = formatTrackSecs(displayPos / 1000L),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = YtmPalette.TextSecondary,
-                )
-                Text(
-                    text = if (durationMs > 0L) formatTrackSecs(durationMs / 1000L) else "--:--",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = YtmPalette.TextSecondary,
-                )
-            }
 
             Spacer(Modifier.height(14.dp))
 
@@ -381,4 +410,159 @@ fun NowPlayingOverlay(
                 }
             }
         }
+}
+
+/**
+ * Sleek timeline scrubber supporting:
+ * - Tap anywhere to jump directly to that timestamp.
+ * - Drag directly on the thumb for exact absolute scrubbing across the track.
+ * - Swipe left/right anywhere else on the timeline to seek relatively (~5s per 30dp).
+ */
+@Composable
+internal fun SwipeSeekTimeline(
+    trackKey: String?,
+    positionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    secondaryLabelColor: Color = Color.White.copy(alpha = 0.6f),
+) {
+    val density = LocalDensity.current
+    val thumbGrabRadiusPx = with(density) { 26.dp.toPx() }
+    val pxPerFiveSeconds = with(density) { 30.dp.toPx() }.coerceAtLeast(1f)
+    val msPerPx = 5_000f / pxPerFiveSeconds
+
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var dragPreviewMs by remember(trackKey) { mutableStateOf<Long?>(null) }
+    var dragDeltaLabel by remember(trackKey) { mutableStateOf<String?>(null) }
+
+    val latestPos by rememberUpdatedState(positionMs)
+    val latestDur by rememberUpdatedState(durationMs)
+    val latestOnSeek by rememberUpdatedState(onSeekTo)
+
+    val safeDur = durationMs.coerceAtLeast(1L)
+    val shownPos = (dragPreviewMs ?: positionMs).coerceIn(0L, safeDur)
+    val progress = if (durationMs > 0L) (shownPos.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) else 0f
+    val isDragging = dragPreviewMs != null
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(trackKey, durationMs > 0L) {
+                    if (durationMs <= 0L) return@pointerInput
+                    detectTapGestures { offset ->
+                        val dur = latestDur
+                        if (dur <= 0L) return@detectTapGestures
+                        val fraction = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        latestOnSeek((fraction * dur).toLong())
+                    }
+                }
+                .pointerInput(trackKey, durationMs > 0L) {
+                    if (durationMs <= 0L) return@pointerInput
+                    var anchorPosMs = 0L
+                    var cumulativeDx = 0f
+                    var absoluteMode = false
+                    var lastX = 0f
+
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            val dur = latestDur.coerceAtLeast(1L)
+                            anchorPosMs = latestPos.coerceIn(0L, dur)
+                            cumulativeDx = 0f
+                            lastX = startOffset.x
+                            val thumbX = (anchorPosMs.toFloat() / dur.toFloat()) * trackWidthPx
+                            absoluteMode = abs(startOffset.x - thumbX) <= thumbGrabRadiusPx
+                            dragPreviewMs = anchorPosMs
+                            dragDeltaLabel = if (absoluteMode) null else "0s"
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val dur = latestDur.coerceAtLeast(1L)
+                            if (absoluteMode) {
+                                lastX = (lastX + dragAmount).coerceIn(0f, trackWidthPx)
+                                val target = ((lastX / trackWidthPx) * dur).toLong().coerceIn(0L, dur)
+                                dragPreviewMs = target
+                                dragDeltaLabel = null
+                            } else {
+                                cumulativeDx += dragAmount
+                                val deltaMs = (cumulativeDx * msPerPx).roundToLong()
+                                val target = (anchorPosMs + deltaMs).coerceIn(0L, dur)
+                                dragPreviewMs = target
+                                val shownSec = ((target - anchorPosMs) / 1000L)
+                                dragDeltaLabel = if (shownSec >= 0L) "+${shownSec}s" else "${shownSec}s"
+                            }
+                        },
+                        onDragCancel = {
+                            dragPreviewMs = null
+                            dragDeltaLabel = null
+                        },
+                        onDragEnd = {
+                            val target = dragPreviewMs
+                            val dur = latestDur
+                            dragPreviewMs = null
+                            dragDeltaLabel = null
+                            if (target != null && dur > 0L) {
+                                latestOnSeek(target.coerceIn(0L, dur))
+                            }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val barHeight = if (isDragging) 6.dp else 4.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(Color.White)
+                )
+            }
+            val thumbSize = if (isDragging) 18.dp else 13.dp
+            val thumbSizePx = with(density) { thumbSize.toPx() }
+            val thumbOffsetX = ((progress * trackWidthPx) - (thumbSizePx / 2f))
+                .coerceIn(0f, (trackWidthPx - thumbSizePx).coerceAtLeast(0f))
+            Box(
+                modifier = Modifier
+                    .graphicsLayer { translationX = thumbOffsetX }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatTrackSecs(shownPos / 1000L),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isDragging) Color.White else secondaryLabelColor,
+            )
+            if (isDragging && !dragDeltaLabel.isNullOrBlank()) {
+                Text(
+                    text = dragDeltaLabel!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
+            Text(
+                text = if (durationMs > 0L) formatTrackSecs(durationMs / 1000L) else "--:--",
+                style = MaterialTheme.typography.labelSmall,
+                color = secondaryLabelColor,
+            )
+        }
+    }
 }

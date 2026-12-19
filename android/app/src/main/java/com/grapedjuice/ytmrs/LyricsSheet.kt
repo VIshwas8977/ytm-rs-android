@@ -2,14 +2,18 @@ package com.grapedjuice.ytmrs
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +40,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -50,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import uniffi.ytm_android_bindings.LyricsLineItem
 import uniffi.ytm_android_bindings.LyricsSourceItem
@@ -136,9 +145,52 @@ fun AppleMusicLyricsOverlay(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        val lyricsSwipeOffset = remember { Animatable(0f) }
+        val coroutineScope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
+        val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+        val currentOnNext by rememberUpdatedState(onNext)
+        val currentOnPrevious by rememberUpdatedState(onPrevious)
+
+        val horizontalTrackSwipeModifier = Modifier.pointerInput(track?.id) {
+            var totalDrag = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { totalDrag = 0f },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    totalDrag += dragAmount
+                    coroutineScope.launch {
+                        lyricsSwipeOffset.snapTo((totalDrag * 0.38f).coerceIn(-150f, 150f))
+                    }
+                },
+                onDragCancel = {
+                    totalDrag = 0f
+                    coroutineScope.launch {
+                        lyricsSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    }
+                },
+                onDragEnd = {
+                    val dist = totalDrag
+                    totalDrag = 0f
+                    if (dist <= -swipeThresholdPx) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnNext()
+                    } else if (dist >= swipeThresholdPx) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnPrevious()
+                    }
+                    coroutineScope.launch {
+                        lyricsSwipeOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    }
+                },
+            )
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(horizontalTrackSwipeModifier)
+                .graphicsLayer { translationX = lyricsSwipeOffset.value * 0.6f }
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -192,6 +244,11 @@ fun AppleMusicLyricsOverlay(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .then(horizontalTrackSwipeModifier)
+                .graphicsLayer {
+                    translationX = lyricsSwipeOffset.value
+                    alpha = (1f - abs(lyricsSwipeOffset.value) / 480f).coerceIn(0.65f, 1f)
+                }
         ) {
             when {
                 lyricsState.isLoading && bestSource == null -> {
@@ -282,45 +339,16 @@ fun AppleMusicLyricsOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 10.dp),
         ) {
-            var dragging by remember(track?.id) { mutableStateOf<Float?>(null) }
-            val safeDur = durationMs.coerceAtLeast(1L)
-            val progress = dragging ?: (livePositionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
-
-            Slider(
-                value = progress,
-                enabled = durationMs > 0L,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let {
-                        val target = (it * durationMs).toLong()
-                        livePositionMs = target
-                        onSeekTo(target)
-                    }
-                    dragging = null
+            SwipeSeekTimeline(
+                trackKey = track?.id,
+                positionMs = livePositionMs,
+                durationMs = durationMs,
+                onSeekTo = { target ->
+                    livePositionMs = target
+                    onSeekTo(target)
                 },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
-                ),
-                modifier = Modifier.fillMaxWidth(),
+                secondaryLabelColor = Color.White.copy(alpha = 0.6f),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val shownPos = dragging?.let { (it * durationMs).toLong() } ?: livePositionMs
-                Text(
-                    text = formatTrackSecs(shownPos / 1000L),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.6f),
-                )
-                Text(
-                    text = if (durationMs > 0L) formatTrackSecs(durationMs / 1000L) else "--:--",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.6f),
-                )
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

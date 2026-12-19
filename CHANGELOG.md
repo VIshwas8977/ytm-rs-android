@@ -2,6 +2,14 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.23
+- **Real Add Album / Playlist to Library button (replaces broken heart button):**
+  - Replaced the ambiguous top-bar heart icon on album/playlist pages with a `LibraryAdd` / `LibraryAddCheck` icon and added a prominent **"Add album to library"** / **"Add playlist to library"** pill button (switching to **"Album in library"** / **"Playlist in library"** when saved) for saving entire albums and community playlists directly to your YouTube Music account (not creating a new playlist).
+  - Fixed saving community playlists by stripping `VL` / `MPSP` ID prefixes before calling `bridge.saveCollection(...)`.
+  - Fixed saved state so it checks your loaded Library albums/playlists instead of resetting to unsaved every time, shows a loading spinner while saving, reverts cleanly on error, displays instant Toast confirmation/error messages, and refreshes Library immediately on success.
+- **Swipe to skip songs:** swipe left/right on the **Mini Player** bar, **Now Playing** cover art, or **Lyrics** overlay header/body to skip to the next/previous track (with smooth slide + spring animation and haptic feedback; lyrics reload automatically for the new track).
+- **Swipeable timeline scrubbing (Mini Player, Now Playing & Lyrics):** added a `20.dp` touch target on the Mini Player progress bar and a shared `SwipeSeekTimeline` on Now Playing and Lyrics. Swiping left/right anywhere along the timeline seeks **relatively** (`~5s` per `30dp`) with live `±Xs` preview (and inline timestamp readout in the Mini Player), dragging the thumb scrubs absolutely across the song, and tapping jumps directly to that timestamp.
+
 ## v0.4.2-android.22
 - **Lyrics translations (lyrics only):** exposes studio English translations from `ytm-core` (TTML / NetEase) and falls back to cookie-free, disk-cached MyMemory translation (`api.mymemory.translated.net`) for Bengali, Japanese, Korean, Hindi, Arabic, Cyrillic, Thai, and other non-Latin scripts. Never translates song titles.
 - **Japanese & Korean romanization:** exposes studio romanizations from `ytm-core` and adds an offline deterministic Hangul (Revised Romanization) and Hiragana/Katakana (Hepburn) romanizer in `LyricsTranslator.kt` so Japanese and Korean lyrics can be sung in English letters.
