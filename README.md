@@ -4,13 +4,13 @@
   <p><strong>Native Android YouTube Music client powered by Rust <code>ytm-core</code>, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.21/ytm-rs-v0.4.2-android.21-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.22/ytm-rs-v0.4.2-android.22-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.21/ytm-rs-v0.4.2-android.21-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.21)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.22/ytm-rs-v0.4.2-android.22-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.22)</strong></a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest">Release Notes</a> ·
     <a href="#features">Features</a> ·
@@ -24,9 +24,9 @@
 
 Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 
-### Latest: [`v0.4.2-android.21`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.21)
-- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.21-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.21/ytm-rs-v0.4.2-android.21-arm64-release.apk)
-- **Highlights:** Automatically queues **similar songs (YouTube Music Radio)** into **Up Next** when playing a single song from Search / suggestions, and adds a persisted dismiss (`X`) button on the notification permission banner. Includes all `v20` fixes & optimizations (Downloads swipe-back fix, built-in Equalizer & Bass Boost, adaptive lookahead, lifecycle-aware polling, Resume download banner, WebP→JPEG cover tagging, `12.37 MB` R8 release build). See [CHANGELOG.md](CHANGELOG.md) for full release history.
+### Latest: [`v0.4.2-android.22`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.22)
+- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.22-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.22/ytm-rs-v0.4.2-android.22-arm64-release.apk)
+- **Highlights:** Adds **English translations for non-English lyrics** (Bengali, Japanese, Korean, Hindi, and more — lyrics only, never song titles) and **romanization for Japanese & Korean lyrics** (offline Revised Romanization / Hepburn + studio TTML/NetEase romanization & translations exposed from `ytm-core`, cached locally on disk with MyMemory fallback, plus Settings toggles). Includes all `v21` fixes (auto-queue similar songs in **Up Next** from Search, dismissable notification permission banner). See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 > **Install note:** Tap the direct `.apk` asset link above and open it on your Android (`arm64-v8a`) phone. Future versions prompt automatically on cold boot (or check manually in **Settings → App updates**).
 
@@ -36,7 +36,7 @@ Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 - **Instant Search & Navigation:** Live type-ahead query suggestions and direct song/album/artist matches before hitting Search, fresh Search state when returning, and clickable artist names on Now Playing.
 - **Offline Downloads:** Download single songs (saved under `<Destination>/<Artist>/`) or full playlists (saved under `<Destination>/<Playlist>/`) with parallel byte-range downloads, embedded title/artist/album/cover metadata tags, resumable queue persistence, and automatic `iOS Producer` / HLS itag 234 fallbacks.
 - **Library & YouTube Music Menus:** Offline-cached Playlists, Liked Songs, Albums, Artists, and **Downloads** (`Artists` / `Playlists` / `Songs`), plus YouTube Music–style Song & Playlist three-dot bottom sheets.
-- **120Hz Synced Lyrics & Playback:** Foreground `MediaSessionService`, 200 MB disk audio chunk cache + HLS fallback, cached dynamic song-reactive gradients, Apple Music–style word/character-synced lyrics, Google WebView sign-in, and zero-telemetry Settings with scrubbed diagnostics export.
+- **120Hz Synced Lyrics & Playback:** Foreground `MediaSessionService`, 200 MB disk audio chunk cache + HLS fallback, cached dynamic song-reactive gradients, Apple Music–style word/character-synced lyrics with **non-English translations & Japanese/Korean romanization**, Google WebView sign-in, and zero-telemetry Settings with scrubbed diagnostics export.
 
 ## Project Structure
 

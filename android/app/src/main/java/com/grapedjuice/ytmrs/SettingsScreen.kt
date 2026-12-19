@@ -474,6 +474,24 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
+                    SettingsSwitchRow(
+                        title = "Translate non-English lyrics",
+                        subtitle = "Show a small English translation line below Bengali, Japanese, Korean, and other non-English lyrics.",
+                        checked = settings.lyricsTranslationEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(lyricsTranslationEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Romanize Japanese & Korean lyrics",
+                        subtitle = "Show singable English-letter pronunciation below Japanese and Korean lyric lines.",
+                        checked = settings.lyricsRomanizationEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(lyricsRomanizationEnabled = it)) },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
                     Column(modifier = Modifier.padding(vertical = 10.dp)) {
                         Text(
                             text = "Lyrics text size",

@@ -27,6 +27,8 @@ data class AppSettings(
     val playbackSpeed: Float = 1.0f,
     val lyricsBlurEnabled: Boolean = true,
     val karaokeWordSyncEnabled: Boolean = true,
+    val lyricsTranslationEnabled: Boolean = true,
+    val lyricsRomanizationEnabled: Boolean = true,
     val lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
     val amoledBlack: Boolean = false,
     val homeRecommendationsFeed: Boolean = false,
@@ -93,6 +95,8 @@ internal class AppSettingsStore(context: Context) {
             playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
             lyricsBlurEnabled = prefs.getBoolean(KEY_LYRICS_BLUR, true),
             karaokeWordSyncEnabled = prefs.getBoolean(KEY_KARAOKE_WORD, true),
+            lyricsTranslationEnabled = prefs.getBoolean(KEY_LYRICS_TRANSLATION, true),
+            lyricsRomanizationEnabled = prefs.getBoolean(KEY_LYRICS_ROMANIZATION, true),
             lyricsSize = lyricsSize,
             amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
             homeRecommendationsFeed = prefs.getBoolean(KEY_HOME_RECOMMENDATIONS_FEED, false),
@@ -116,6 +120,8 @@ internal class AppSettingsStore(context: Context) {
             .putFloat(KEY_PLAYBACK_SPEED, settings.playbackSpeed)
             .putBoolean(KEY_LYRICS_BLUR, settings.lyricsBlurEnabled)
             .putBoolean(KEY_KARAOKE_WORD, settings.karaokeWordSyncEnabled)
+            .putBoolean(KEY_LYRICS_TRANSLATION, settings.lyricsTranslationEnabled)
+            .putBoolean(KEY_LYRICS_ROMANIZATION, settings.lyricsRomanizationEnabled)
             .putString(KEY_LYRICS_SIZE, settings.lyricsSize.name)
             .putBoolean(KEY_AMOLED_BLACK, settings.amoledBlack)
             .putBoolean(KEY_HOME_RECOMMENDATIONS_FEED, settings.homeRecommendationsFeed)
@@ -138,6 +144,8 @@ internal class AppSettingsStore(context: Context) {
         private const val KEY_PLAYBACK_SPEED = "playback_speed"
         private const val KEY_LYRICS_BLUR = "lyrics_blur"
         private const val KEY_KARAOKE_WORD = "karaoke_word"
+        private const val KEY_LYRICS_TRANSLATION = "lyrics_translation"
+        private const val KEY_LYRICS_ROMANIZATION = "lyrics_romanization"
         private const val KEY_LYRICS_SIZE = "lyrics_size"
         private const val KEY_AMOLED_BLACK = "amoled_black"
         private const val KEY_HOME_RECOMMENDATIONS_FEED = "home_recommendations_feed"

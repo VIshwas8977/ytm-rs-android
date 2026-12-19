@@ -2,6 +2,11 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.22
+- **Lyrics translations (lyrics only):** exposes studio English translations from `ytm-core` (TTML / NetEase) and falls back to cookie-free, disk-cached MyMemory translation (`api.mymemory.translated.net`) for Bengali, Japanese, Korean, Hindi, Arabic, Cyrillic, Thai, and other non-Latin scripts. Never translates song titles.
+- **Japanese & Korean romanization:** exposes studio romanizations from `ytm-core` and adds an offline deterministic Hangul (Revised Romanization) and Hiragana/Katakana (Hepburn) romanizer in `LyricsTranslator.kt` so Japanese and Korean lyrics can be sung in English letters.
+- **Lyrics Settings toggles:** added **"Translate non-English lyrics"** and **"Romanize Japanese & Korean lyrics"** under **Settings → Lyrics & Appearance**.
+
 ## v0.4.2-android.21
 - **Auto-queue similar songs in Up Next:** playing a single song (e.g. from Search results or live search suggestions) now starts playback immediately and automatically fetches similar YouTube Music Radio songs via `bridge.startMix(track.id, null)` to populate **Up Next**.
 - **Dismissable notification permission banner:** added a persisted `X` dismiss button on the `"Allow notifications for lock-screen & background controls"` banner.

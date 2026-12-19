@@ -41,6 +41,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -74,6 +76,8 @@ fun AppleMusicLyricsOverlay(
     isLoadingPlayback: Boolean,
     focusBlurEnabled: Boolean = true,
     karaokeWordSyncEnabled: Boolean = true,
+    translationEnabled: Boolean = true,
+    romanizationEnabled: Boolean = true,
     lyricsSize: LyricsSizeOption = LyricsSizeOption.STANDARD,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
@@ -231,10 +235,13 @@ fun AppleMusicLyricsOverlay(
 
                 else -> {
                     AppleMusicLyricsBody(
+                        trackId = track?.id,
                         source = bestSource,
                         positionMs = livePositionMs,
                         focusBlurEnabled = focusBlurEnabled,
                         karaokeWordSyncEnabled = karaokeWordSyncEnabled,
+                        translationEnabled = translationEnabled,
+                        romanizationEnabled = romanizationEnabled,
                         lyricsSize = lyricsSize,
                         onSeekTo = { target ->
                             livePositionMs = target
@@ -369,13 +376,36 @@ fun AppleMusicLyricsOverlay(
 
 @Composable
 private fun AppleMusicLyricsBody(
+    trackId: String?,
     source: LyricsSourceItem,
     positionMs: Long,
     focusBlurEnabled: Boolean,
     karaokeWordSyncEnabled: Boolean,
+    translationEnabled: Boolean,
+    romanizationEnabled: Boolean,
     lyricsSize: LyricsSizeOption,
     onSeekTo: (Long) -> Unit,
 ) {
+    val context = LocalContext.current
+    val enhancements by produceState(
+        initialValue = LyricsEnhancements(),
+        key1 = trackId,
+        key2 = source.provider,
+        key3 = Triple(source.lines.size, translationEnabled, romanizationEnabled),
+    ) {
+        value = if (translationEnabled || romanizationEnabled) {
+            LyricsTranslator.enhanceLyrics(
+                context = context,
+                trackId = trackId,
+                source = source,
+                wantTranslation = translationEnabled,
+                wantRomanization = romanizationEnabled,
+            )
+        } else {
+            LyricsEnhancements()
+        }
+    }
+
     val isSynced = source.sync != LyricsSyncModeValue.NONE
     val posMs = positionMs.coerceAtLeast(0L).toInt()
 
@@ -419,6 +449,8 @@ private fun AppleMusicLyricsBody(
                 val distance = if (isSynced && activeIndex >= 0) abs(idx - activeIndex) else 0
                 AppleMusicLyricLine(
                     line = line,
+                    romanization = if (romanizationEnabled) enhancements.romanizations[idx] else null,
+                    translationEn = if (translationEnabled) enhancements.translations[idx] else null,
                     isSynced = isSynced,
                     isActive = isSynced && idx == activeIndex,
                     isPast = isSynced && idx < activeIndex,
@@ -453,6 +485,8 @@ private fun AppleMusicLyricsBody(
 @Composable
 private fun AppleMusicLyricLine(
     line: LyricsLineItem,
+    romanization: String?,
+    translationEn: String?,
     isSynced: Boolean,
     isActive: Boolean,
     isPast: Boolean,
@@ -525,6 +559,8 @@ private fun AppleMusicLyricLine(
             onClick = onClick,
         )
 
+    val showSubLines = !line.instrumental && (!romanization.isNullOrBlank() || !translationEn.isNullOrBlank())
+
     Box(modifier = rowModifier) {
         if (line.instrumental) {
             if (isActive) {
@@ -537,59 +573,96 @@ private fun AppleMusicLyricLine(
                     color = lineColor,
                 )
             }
-        } else if (karaokeWordSyncEnabled && isActive && line.parts.isNotEmpty()) {
-            val mainParts = line.parts.filter { !it.isBg }
-            val bgParts = line.parts.filter { it.isBg }
-            val activeParts = if (mainParts.isNotEmpty()) mainParts else line.parts
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (karaokeWordSyncEnabled && isActive && line.parts.isNotEmpty()) {
+                    val mainParts = line.parts.filter { !it.isBg }
+                    val bgParts = line.parts.filter { it.isBg }
+                    val activeParts = if (mainParts.isNotEmpty()) mainParts else line.parts
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val annotatedMain = buildAnnotatedString {
-                    for (part in activeParts) {
-                        appendSweptPart(
-                            text = part.text,
-                            posMs = positionMs,
-                            startMs = part.startMs,
-                            durMs = part.durMs,
-                            bgScale = 1.0f,
-                        )
-                    }
-                }
-                Text(
-                    text = annotatedMain,
-                    fontSize = activeSp.sp,
-                    lineHeight = (activeSp + 7f).sp,
-                    letterSpacing = (-0.3).sp,
-                )
-                if (bgParts.isNotEmpty() && mainParts.isNotEmpty()) {
-                    val annotatedBg = buildAnnotatedString {
-                        for (part in bgParts) {
+                    val annotatedMain = buildAnnotatedString {
+                        for (part in activeParts) {
                             appendSweptPart(
                                 text = part.text,
                                 posMs = positionMs,
                                 startMs = part.startMs,
                                 durMs = part.durMs,
-                                bgScale = 0.85f,
+                                bgScale = 1.0f,
                             )
                         }
                     }
                     Text(
-                        text = annotatedBg,
-                        fontSize = (activeSp - 8f).sp,
-                        lineHeight = (activeSp - 2f).sp,
+                        text = annotatedMain,
+                        fontSize = activeSp.sp,
+                        lineHeight = (activeSp + 7f).sp,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    if (bgParts.isNotEmpty() && mainParts.isNotEmpty()) {
+                        val annotatedBg = buildAnnotatedString {
+                            for (part in bgParts) {
+                                appendSweptPart(
+                                    text = part.text,
+                                    posMs = positionMs,
+                                    startMs = part.startMs,
+                                    durMs = part.durMs,
+                                    bgScale = 0.85f,
+                                )
+                            }
+                        }
+                        Text(
+                            text = annotatedBg,
+                            fontSize = (activeSp - 8f).sp,
+                            lineHeight = (activeSp - 2f).sp,
+                        )
+                    }
+                } else {
+                    val lineSp = if (isActive) activeSp else inactiveSp
+                    Text(
+                        text = line.text,
+                        fontSize = lineSp.sp,
+                        lineHeight = (lineSp + 7f).sp,
+                        letterSpacing = (-0.3).sp,
+                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                        color = lineColor,
+                        style = if (isActive) TextStyle(shadow = activeGlowShadow) else LocalTextStyle.current,
                     )
                 }
+
+                if (showSubLines) {
+                    val romAlpha = if (!isSynced) 0.78f else (targetAlpha * 0.86f).coerceIn(0.08f, 0.90f)
+                    val tlAlpha = if (!isSynced) 0.66f else (targetAlpha * 0.70f).coerceIn(0.06f, 0.78f)
+                    val romColor by animateColorAsState(
+                        targetValue = Color.White.copy(alpha = romAlpha),
+                        animationSpec = tween(durationMillis = 300),
+                        label = "lyric_rom_color",
+                    )
+                    val tlColor by animateColorAsState(
+                        targetValue = Color.White.copy(alpha = tlAlpha),
+                        animationSpec = tween(durationMillis = 300),
+                        label = "lyric_tl_color",
+                    )
+                    if (!romanization.isNullOrBlank()) {
+                        Text(
+                            text = romanization,
+                            fontSize = if (isActive) 13.5.sp else 12.sp,
+                            lineHeight = if (isActive) 18.sp else 16.sp,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                            fontStyle = FontStyle.Italic,
+                            color = romColor,
+                            letterSpacing = 0.1.sp,
+                        )
+                    }
+                    if (!translationEn.isNullOrBlank()) {
+                        Text(
+                            text = translationEn,
+                            fontSize = if (isActive) 13.sp else 11.5.sp,
+                            lineHeight = if (isActive) 17.sp else 15.sp,
+                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                            color = tlColor,
+                        )
+                    }
+                }
             }
-        } else {
-            val lineSp = if (isActive) activeSp else inactiveSp
-            Text(
-                text = line.text,
-                fontSize = lineSp.sp,
-                lineHeight = (lineSp + 7f).sp,
-                letterSpacing = (-0.3).sp,
-                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
-                color = lineColor,
-                style = if (isActive) TextStyle(shadow = activeGlowShadow) else LocalTextStyle.current,
-            )
         }
     }
 }

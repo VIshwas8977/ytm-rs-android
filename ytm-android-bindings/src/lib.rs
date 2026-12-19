@@ -379,6 +379,8 @@ pub struct LyricsLineItem {
     pub text: String,
     pub instrumental: bool,
     pub parts: Vec<LyricsPartItem>,
+    pub translation_en: Option<String>,
+    pub romanization: Option<String>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -427,6 +429,8 @@ impl From<ytm_core::client::TrackLyrics> for TrackLyricsInfo {
                                     is_bg: p.is_bg,
                                 })
                                 .collect(),
+                            translation_en: l.translation_en,
+                            romanization: l.romanization,
                         })
                         .collect(),
                 })

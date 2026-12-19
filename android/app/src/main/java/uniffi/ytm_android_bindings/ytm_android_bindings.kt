@@ -2891,7 +2891,9 @@ data class LyricsLineItem (
     var `durMs`: kotlin.Int, 
     var `text`: kotlin.String, 
     var `instrumental`: kotlin.Boolean, 
-    var `parts`: List<LyricsPartItem>
+    var `parts`: List<LyricsPartItem>, 
+    var `translationEn`: kotlin.String?, 
+    var `romanization`: kotlin.String?
 ) {
     
     companion object
@@ -2908,6 +2910,8 @@ public object FfiConverterTypeLyricsLineItem: FfiConverterRustBuffer<LyricsLineI
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeLyricsPartItem.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -2916,7 +2920,9 @@ public object FfiConverterTypeLyricsLineItem: FfiConverterRustBuffer<LyricsLineI
             FfiConverterInt.allocationSize(value.`durMs`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterBoolean.allocationSize(value.`instrumental`) +
-            FfiConverterSequenceTypeLyricsPartItem.allocationSize(value.`parts`)
+            FfiConverterSequenceTypeLyricsPartItem.allocationSize(value.`parts`) +
+            FfiConverterOptionalString.allocationSize(value.`translationEn`) +
+            FfiConverterOptionalString.allocationSize(value.`romanization`)
     )
 
     override fun write(value: LyricsLineItem, buf: ByteBuffer) {
@@ -2925,6 +2931,8 @@ public object FfiConverterTypeLyricsLineItem: FfiConverterRustBuffer<LyricsLineI
             FfiConverterString.write(value.`text`, buf)
             FfiConverterBoolean.write(value.`instrumental`, buf)
             FfiConverterSequenceTypeLyricsPartItem.write(value.`parts`, buf)
+            FfiConverterOptionalString.write(value.`translationEn`, buf)
+            FfiConverterOptionalString.write(value.`romanization`, buf)
     }
 }
 

@@ -270,6 +270,8 @@ pub struct LyricsLine {
     pub text: String,
     pub instrumental: bool,
     pub parts: Vec<LyricsPart>,
+    pub translation_en: Option<String>,
+    pub romanization: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1036,6 +1038,8 @@ impl YtmClient {
                             text: text.to_owned(),
                             instrumental: false,
                             parts: Vec::new(),
+                            translation_en: None,
+                            romanization: None,
                         })
                         .collect(),
                 })
@@ -1063,21 +1067,33 @@ impl YtmClient {
                 lines: src
                     .lines
                     .into_iter()
-                    .map(|l| LyricsLine {
-                        start_ms: l.start,
-                        dur_ms: l.dur,
-                        text: l.text,
-                        instrumental: l.instrumental,
-                        parts: l
-                            .parts
-                            .into_iter()
-                            .map(|p| LyricsPart {
-                                start_ms: p.start,
-                                dur_ms: p.dur,
-                                text: p.text,
-                                is_bg: p.bg,
+                    .map(|l| {
+                        let translation_en = l
+                            .translations
+                            .iter()
+                            .find(|(lang, text)| {
+                                lang.to_ascii_lowercase().starts_with("en") && !text.trim().is_empty()
                             })
-                            .collect(),
+                            .map(|(_, text)| text.clone());
+                        let romanization = l.romanization.filter(|r| !r.trim().is_empty());
+                        LyricsLine {
+                            start_ms: l.start,
+                            dur_ms: l.dur,
+                            text: l.text,
+                            instrumental: l.instrumental,
+                            parts: l
+                                .parts
+                                .into_iter()
+                                .map(|p| LyricsPart {
+                                    start_ms: p.start,
+                                    dur_ms: p.dur,
+                                    text: p.text,
+                                    is_bg: p.bg,
+                                })
+                                .collect(),
+                            translation_en,
+                            romanization,
+                        }
                     })
                     .collect(),
             })

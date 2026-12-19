@@ -3341,6 +3341,8 @@ fun YtmScreen(
                 isLoadingPlayback = state.isResolvingStream || state.isBuffering,
                 focusBlurEnabled = state.settings.lyricsBlurEnabled,
                 karaokeWordSyncEnabled = state.settings.karaokeWordSyncEnabled,
+                translationEnabled = state.settings.lyricsTranslationEnabled,
+                romanizationEnabled = state.settings.lyricsRomanizationEnabled,
                 lyricsSize = state.settings.lyricsSize,
                 onDismiss = viewModel::dismissLyricsSheet,
                 onRetry = viewModel::retryLyrics,
