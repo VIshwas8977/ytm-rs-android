@@ -42,10 +42,16 @@ Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
       <td align="center"><strong>Empty CD Deck</strong><br><img src="docs/screenshots/home-cd-deck-empty.jpg" alt="Empty CD Deck" width="210"></td>
     </tr>
     <tr>
+      <td align="center"><strong>Jam Room</strong><br><img src="docs/screenshots/jam-room.jpg" alt="Jam Listen-Together Room" width="210"></td>
+      <td align="center"><strong>Jam E2E Chat</strong><br><img src="docs/screenshots/jam-chat.jpg" alt="Jam End-to-End Encrypted Chat" width="210"></td>
       <td align="center"><strong>Privacy & Cache</strong><br><img src="docs/screenshots/settings-privacy.jpg" alt="Privacy and Telemetry Settings" width="210"></td>
       <td align="center"><strong>Audio & Playback</strong><br><img src="docs/screenshots/settings-audio.jpg" alt="Audio and Playback Settings" width="210"></td>
+    </tr>
+    <tr>
       <td align="center"><strong>Downloads & Storage</strong><br><img src="docs/screenshots/settings-downloads.jpg" alt="Downloads and Storage Settings" width="210"></td>
       <td align="center"><strong>Lyrics & Appearance</strong><br><img src="docs/screenshots/settings-appearance.jpg" alt="Lyrics and Appearance Settings" width="210"></td>
+      <td></td>
+      <td></td>
     </tr>
   </table>
 </div>
