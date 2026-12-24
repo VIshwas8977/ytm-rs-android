@@ -62,8 +62,10 @@ fun QueueBottomSheet(
     onToggleShuffle: () -> Unit,
     onClearUpcoming: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -160,6 +162,7 @@ fun QueueBottomSheet(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
+                    userScrollEnabled = draggedKey == null,
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -261,8 +264,8 @@ private fun QueueRow(
             contentDescription = "Drag to reorder",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .size(28.dp)
-                .padding(4.dp)
+                .size(40.dp)
+                .padding(8.dp)
                 .pointerInput(itemKey) {
                     detectDragGestures(
                         onDragStart = { onDragStart() },

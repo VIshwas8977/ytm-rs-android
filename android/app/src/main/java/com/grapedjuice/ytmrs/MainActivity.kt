@@ -959,6 +959,53 @@ class MainViewModel(
         _state.update { it.copy(sortPickerPlaylist = null) }
     }
 
+    fun swapPlaylistTracks(playlistId: String, fromIndex: Int, toIndex: Int) {
+        _state.update { cur ->
+            val nextStack = cur.detailStack.map { page ->
+                if (page is DetailPage.Collection && page.detail.id == playlistId) {
+                    val list = page.detail.tracks.toMutableList()
+                    if (fromIndex in list.indices && toIndex in list.indices && fromIndex != toIndex) {
+                        val moved = list.removeAt(fromIndex)
+                        list.add(toIndex, moved)
+                        DetailPage.Collection(page.detail.copy(tracks = list))
+                    } else page
+                } else page
+            }
+            cur.copy(detailStack = nextStack)
+        }
+    }
+
+    fun commitPlaylistTrackMove(detail: CollectionDetailInfo, fromIndex: Int, toIndex: Int) {
+        val currentDetail = _state.value.detailStack
+            .filterIsInstance<DetailPage.Collection>()
+            .lastOrNull { it.detail.id == detail.id }
+            ?.detail ?: detail
+        val tracks = currentDetail.tracks
+        if (toIndex !in tracks.indices) return
+        val movedItem = tracks[toIndex]
+        val setId = movedItem.setId ?: return
+        val successorSetId = tracks.getOrNull(toIndex + 1)?.setId
+        val action = org.json.JSONObject().apply {
+            put("action", "ACTION_MOVE_VIDEO_BEFORE")
+            put("setVideoId", setId)
+            if (successorSetId != null) {
+                put("movedSetVideoIdSuccessor", successorSetId)
+            }
+        }
+        val actionsJson = org.json.JSONArray().put(action).toString()
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    bridge.sortPlaylist(detail.id, actionsJson)
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(detailError = "Reorder sync failed: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
     fun applyPlaylistSort(detail: CollectionDetailInfo, sort: PlaylistSortItem) {
         _state.update { it.copy(detailLoading = true, detailError = null, statusNote = "Sorting \"${detail.title}\"...") }
         viewModelScope.launch {
@@ -3967,6 +4014,12 @@ fun YtmScreen(
                         onFindQueryChange = viewModel::updatePlaylistFindQuery,
                         onCloseFindBar = viewModel::closePlaylistFindBar,
                         onOpenPlaylistMenu = { viewModel.openPlaylistMenu(topDetail.detail) },
+                        onSwapPlaylistTracks = { fromIdx, toIdx ->
+                            viewModel.swapPlaylistTracks(topDetail.detail.id, fromIdx, toIdx)
+                        },
+                        onCommitPlaylistTrackMove = { fromIdx, toIdx ->
+                            viewModel.commitPlaylistTrackMove(topDetail.detail, fromIdx, toIdx)
+                        },
                     )
 
                     is DetailPage.Artist -> ArtistDetailScreen(

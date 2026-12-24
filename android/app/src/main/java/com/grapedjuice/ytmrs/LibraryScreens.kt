@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -47,8 +50,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -729,6 +738,8 @@ fun CollectionDetailScreen(
     onFindQueryChange: (String) -> Unit,
     onCloseFindBar: () -> Unit,
     onOpenPlaylistMenu: () -> Unit,
+    onSwapPlaylistTracks: (Int, Int) -> Unit = { _, _ -> },
+    onCommitPlaylistTrackMove: (Int, Int) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var trackSort by remember(detail.id) {
@@ -869,8 +880,19 @@ fun CollectionDetailScreen(
             onLoadMore = onLoadMore,
         )
 
+        val canDragReorder = detail.owned && !detail.isAlbum && trackSort == TrackSortOption.DEFAULT && !showFindBar
+        val density = LocalDensity.current
+        val haptics = LocalHapticFeedback.current
+        val rowStepPx = with(density) { 64.dp.toPx() }
+        val latestEntries by rememberUpdatedState(visibleEntries)
+        var draggedKey by remember { mutableStateOf<String?>(null) }
+        var dragStartIdx by remember { mutableStateOf<Int?>(null) }
+        var dragCurrentIdx by remember { mutableStateOf<Int?>(null) }
+        var dragAccumY by remember { mutableFloatStateOf(0f) }
+
         LazyColumn(
             state = listState,
+            userScrollEnabled = draggedKey == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1004,10 +1026,54 @@ fun CollectionDetailScreen(
                 visibleEntries,
                 key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }
             ) { idx, item ->
+                val itemKey = "${item.track.id}_${item.setId ?: idx}"
+                val isDragged = draggedKey == itemKey
+                val onStartDrag: () -> Unit = {
+                    if (canDragReorder) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        draggedKey = itemKey
+                        dragStartIdx = idx
+                        dragCurrentIdx = idx
+                        dragAccumY = 0f
+                    }
+                }
+                val onEndDrag: () -> Unit = {
+                    val start = dragStartIdx
+                    val end = dragCurrentIdx
+                    draggedKey = null
+                    dragStartIdx = null
+                    dragCurrentIdx = null
+                    dragAccumY = 0f
+                    if (start != null && end != null && start != end) {
+                        onCommitPlaylistTrackMove(start, end)
+                    }
+                }
+                val onDeltaDrag: (Float) -> Unit = { deltaY ->
+                    val cur = latestEntries
+                    val curPos = cur.indexOfFirst { "${it.track.id}_${it.setId ?: -1}" == itemKey }
+                        .takeIf { it >= 0 } ?: dragCurrentIdx ?: idx
+                    dragAccumY += deltaY
+                    if (dragAccumY > rowStepPx && curPos < cur.lastIndex) {
+                        onSwapPlaylistTracks(curPos, curPos + 1)
+                        dragCurrentIdx = curPos + 1
+                        dragAccumY -= rowStepPx
+                    } else if (dragAccumY < -rowStepPx && curPos > 0) {
+                        onSwapPlaylistTracks(curPos, curPos - 1)
+                        dragCurrentIdx = curPos - 1
+                        dragAccumY += rowStepPx
+                    }
+                }
                 LibraryTrackRow(
                     track = item.track,
                     active = currentTrackId == item.track.id,
                     onClick = { onPlayTracks(tracks, idx) },
+                    showDragHandle = canDragReorder,
+                    dragKey = itemKey,
+                    isDragged = isDragged,
+                    dragOffsetY = if (isDragged) dragAccumY else 0f,
+                    onDragStart = onStartDrag,
+                    onDragEnd = onEndDrag,
+                    onDragDelta = onDeltaDrag,
                     onMoreClick = {
                         val removeCb = if (detail.owned) {
                             { onRemoveFromPlaylist(item) }
@@ -1190,18 +1256,75 @@ fun LibraryTrackRow(
     onClick: () -> Unit,
     menuActions: List<TrackMenuAction> = emptyList(),
     onMoreClick: (() -> Unit)? = null,
+    showDragHandle: Boolean = false,
+    dragKey: String = track.id,
+    isDragged: Boolean = false,
+    dragOffsetY: Float = 0f,
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragDelta: (Float) -> Unit = {},
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragged) 2f else 0f)
+            .graphicsLayer {
+                if (isDragged) {
+                    translationY = dragOffsetY
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                }
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) YtmPalette.GlassChip else Color.Transparent)
+            .background(
+                when {
+                    isDragged -> YtmPalette.SurfaceElevated
+                    active -> YtmPalette.GlassChip
+                    else -> Color.Transparent
+                }
+            )
+            .then(
+                if (showDragHandle) {
+                    Modifier.pointerInput(dragKey) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { onDragStart() },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragDelta(dragAmount.y)
+                            },
+                        )
+                    }
+                } else Modifier
+            )
             .clickable(onClick = onClick)
-            .padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = if (showDragHandle) 2.dp else 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (showDragHandle) {
+            Icon(
+                imageVector = Icons.Default.DragHandle,
+                contentDescription = "Drag to reorder",
+                tint = YtmPalette.TextSecondary,
+                modifier = Modifier
+                    .size(40.dp)
+                    .padding(8.dp)
+                    .pointerInput(dragKey) {
+                        detectDragGestures(
+                            onDragStart = { onDragStart() },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragDelta(dragAmount.y)
+                            },
+                        )
+                    },
+            )
+        }
         AsyncImage(
             model = rememberSizedImageRequest(track.thumbnailUrl, 144),
             contentDescription = track.title,
