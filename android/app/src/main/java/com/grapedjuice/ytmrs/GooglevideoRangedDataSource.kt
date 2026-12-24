@@ -289,9 +289,8 @@ internal class GooglevideoRangedDataSource(
                     }
                 } catch (t: Throwable) {
                     lastErr = t
-                    if (t !is HttpRefusedException) {
-                        if (inFlight[cacheKey] == null) throw IOException("Chunk request cancelled", t)
-                        Thread.sleep(100)
+                    if (t !is HttpRefusedException && inFlight[cacheKey] == null) {
+                        throw IOException("Chunk request cancelled", t)
                     }
                 } finally {
                     inFlightCalls.remove(cacheKey)
@@ -302,7 +301,7 @@ internal class GooglevideoRangedDataSource(
     }
 
     companion object {
-        private const val FIRST_BLOCK = 128 * 1024L
+        private const val FIRST_BLOCK = 64 * 1024L
         private const val NEXT_BLOCK = 512 * 1024L
         private const val WIFI_LOOKAHEAD_BLOCKS = 3
         private const val CELLULAR_LOOKAHEAD_BLOCKS = 1

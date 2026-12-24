@@ -72,12 +72,16 @@ internal object PlaybackSettingsBus {
     var playbackSpeed: Float = 1.0f
 
     @Volatile
+    var audioPreference: AudioPreferenceValue = AudioPreferenceValue.AUTO
+
+    @Volatile
     var onAudioSettingsChanged: (() -> Unit)? = null
 
     fun publish(settings: AppSettings) {
         soundCheckEnabled = settings.soundCheckEnabled
         skipSilenceEnabled = settings.skipSilenceEnabled
         playbackSpeed = settings.playbackSpeed
+        audioPreference = settings.audioPreference
         onAudioSettingsChanged?.invoke()
     }
 

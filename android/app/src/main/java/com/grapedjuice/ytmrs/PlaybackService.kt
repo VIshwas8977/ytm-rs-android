@@ -215,6 +215,13 @@ class PlaybackService : MediaSessionService() {
                         .setUri(localUri)
                         .build()
                 }
+                val cachedFile = StreamFileCache.get(appContext, videoId)
+                    ?: runCatching { StreamFileCache.downloadOrGet(appContext, videoId) }.getOrNull()
+                if (cachedFile != null && cachedFile.isFile && cachedFile.length() > 0L) {
+                    return@Factory dataSpec.buildUpon()
+                        .setUri(android.net.Uri.fromFile(cachedFile))
+                        .build()
+                }
                 val resolved = ResolvedStreamCache.getValid(videoId)
                     ?: try {
                         AppBridge.get(appContext).resolveStream(videoId).also { info ->
@@ -270,20 +277,8 @@ class PlaybackService : MediaSessionService() {
 
             prefetchExecutor.execute {
                 if (DownloadsStore.findPlayableLocalUri(appContext, nextId) != null) return@execute
-                val info = ResolvedStreamCache.getValid(nextId) ?: runCatching {
-                    AppBridge.get(appContext).resolveStream(nextId).also { resolved ->
-                        ResolvedStreamCache.put(nextId, resolved)
-                        StreamHeaderRegistry.put(resolved.url, resolved.userAgent, resolved.headers)
-                    }
-                }.getOrNull() ?: return@execute
-
-                GooglevideoRangedDataSource.warmFirstBlockAsync(
-                    okHttpClient = okHttpClient,
-                    url = info.url,
-                    userAgent = info.userAgent,
-                    headers = info.headers,
-                    totalLength = null,
-                )
+                if (StreamFileCache.get(appContext, nextId) != null) return@execute
+                runCatching { StreamFileCache.downloadOrGet(appContext, nextId) }
             }
         }
 
@@ -291,9 +286,10 @@ class PlaybackService : MediaSessionService() {
         fun applyAudioSettings(player: ExoPlayer) {
             player.skipSilenceEnabled = PlaybackSettingsBus.skipSilenceEnabled
             player.setPlaybackSpeed(PlaybackSettingsBus.playbackSpeed)
-            val loudnessDb = player.currentMediaItem?.mediaId
-                ?.takeIf { it.isNotBlank() }
-                ?.let { ResolvedStreamCache.getValid(it)?.loudnessDb }
+            val id = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            val loudnessDb = id?.let {
+                StreamFileCache.loudnessDb(it) ?: ResolvedStreamCache.getValid(it)?.loudnessDb
+            }
             player.volume = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
         }
 
@@ -624,4 +620,89 @@ object PlaybackSleepTimer {
         _label.value = null
         onVolumeReset?.invoke()
     }
+}
+
+/**
+ * Fast local file cache for regular playback powered by ytm-core's parallel downloadAudioFile,
+ * avoiding slow per-chunk HTTP round-trips and mid-song rebuffering.
+ */
+internal object StreamFileCache {
+    private const val DIR_NAME = "stream_cache"
+    private const val MAX_BYTES = 150L * 1024L * 1024L
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<java.io.File>>()
+    private val loudnessMap = java.util.concurrent.ConcurrentHashMap<String, Float>()
+
+    fun cacheDir(context: android.content.Context): java.io.File {
+        return java.io.File(context.applicationContext.cacheDir, DIR_NAME).apply { mkdirs() }
+    }
+
+    fun loudnessDb(videoId: String): Float? = loudnessMap[videoId]
+
+    fun get(context: android.content.Context, videoId: String): java.io.File? {
+        val f = java.io.File(cacheDir(context), "${sanitizeKey(videoId)}.audio")
+        if (!f.isFile || f.length() == 0L) return null
+        f.setLastModified(System.currentTimeMillis())
+        return f
+    }
+
+    fun downloadOrGet(context: android.content.Context, videoId: String): java.io.File {
+        get(context, videoId)?.let { return it }
+        inFlight[videoId]?.let { existing ->
+            return existing.get(45, TimeUnit.SECONDS)
+        }
+        val created = java.util.concurrent.CompletableFuture<java.io.File>()
+        val race = inFlight.putIfAbsent(videoId, created)
+        if (race != null) {
+            return race.get(45, TimeUnit.SECONDS)
+        }
+        try {
+            val dir = cacheDir(context)
+            val safe = sanitizeKey(videoId)
+            val tmp = java.io.File(dir, "$safe.part")
+            val target = java.io.File(dir, "$safe.audio")
+            val info = AppBridge.get(context).downloadAudioFile(
+                videoId,
+                PlaybackSettingsBus.audioPreference,
+                tmp.absolutePath,
+            )
+            info.loudnessDb?.let { loudnessMap[videoId] = it }
+            if (!tmp.isFile || tmp.length() == 0L) {
+                tmp.delete()
+                throw java.io.IOException("Downloaded stream file was empty")
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            target.setLastModified(System.currentTimeMillis())
+            trimIfNeeded(dir)
+            created.complete(target)
+            return target
+        } catch (t: Throwable) {
+            created.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlight.remove(videoId, created)
+        }
+    }
+
+    fun clear(context: android.content.Context) {
+        loudnessMap.clear()
+        runCatching {
+            cacheDir(context).listFiles()?.forEach { it.delete() }
+        }
+    }
+
+    private fun trimIfNeeded(dir: java.io.File) {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".audio") } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= MAX_BYTES) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= (MAX_BYTES * 8L) / 10L) break
+            val len = f.length()
+            if (f.delete()) total -= len
+        }
+    }
+
+    private fun sanitizeKey(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
 }

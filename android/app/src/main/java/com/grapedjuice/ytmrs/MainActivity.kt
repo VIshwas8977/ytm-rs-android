@@ -2261,6 +2261,7 @@ class MainViewModel(
                 ResolvedStreamCache.clear()
                 StreamHeaderRegistry.clear()
                 GooglevideoRangedDataSource.clearAllCaches()
+                StreamFileCache.clear(application)
                 clearSongPaletteCache()
                 LocalPersistence.clearAllLibraryCaches(application)
                 LyricsTranslator.clearCache(application)
@@ -2354,17 +2355,37 @@ class MainViewModel(
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl || jam.guestQueue) {
+                jamClient?.request(JamCmd.Move(fromIndex, toIndex))
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can reorder the queue", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val mc = controller ?: return
         if (fromIndex !in 0 until mc.mediaItemCount || toIndex !in 0 until mc.mediaItemCount) return
         if (fromIndex != toIndex) {
             mc.moveMediaItem(fromIndex, toIndex)
+            broadcastJamStateIfHost()
         }
     }
 
     fun removeQueueItem(index: Int) {
+        val jam = _state.value.jamState
+        if (jam.isActive && !jam.isHost) {
+            if (jam.guestControl || jam.guestQueue) {
+                jamClient?.request(JamCmd.Remove(index))
+            } else {
+                android.widget.Toast.makeText(application, "Only the host can edit the queue", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val mc = controller ?: return
         if (index !in 0 until mc.mediaItemCount) return
         mc.removeMediaItem(index)
+        broadcastJamStateIfHost()
     }
 
     fun clearUpcomingQueue() {
@@ -3096,6 +3117,23 @@ class MainViewModel(
                 if (cmd.index in 0 until mc.mediaItemCount) {
                     mc.seekTo(cmd.index, 0L)
                     mc.prepare()
+                    broadcastJamStateIfHost()
+                }
+            }
+
+            is JamCmd.Move -> {
+                if (cmd.fromIndex in 0 until mc.mediaItemCount &&
+                    cmd.toIndex in 0 until mc.mediaItemCount &&
+                    cmd.fromIndex != cmd.toIndex
+                ) {
+                    mc.moveMediaItem(cmd.fromIndex, cmd.toIndex)
+                    broadcastJamStateIfHost()
+                }
+            }
+
+            is JamCmd.Remove -> {
+                if (cmd.index in 0 until mc.mediaItemCount) {
+                    mc.removeMediaItem(cmd.index)
                     broadcastJamStateIfHost()
                 }
             }

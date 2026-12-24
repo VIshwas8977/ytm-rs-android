@@ -47,6 +47,8 @@ sealed interface JamCmd {
     data object Prev : JamCmd
     data class Seek(val posMs: Long) : JamCmd
     data class Jump(val index: Int) : JamCmd
+    data class Move(val fromIndex: Int, val toIndex: Int) : JamCmd
+    data class Remove(val index: Int) : JamCmd
 }
 
 @Immutable
@@ -328,6 +330,15 @@ object JamProtocol {
                 put("k", "jump")
                 put("index", cmd.index.coerceAtLeast(0))
             }
+            is JamCmd.Move -> {
+                put("k", "move")
+                put("from", cmd.fromIndex.coerceAtLeast(0))
+                put("to", cmd.toIndex.coerceAtLeast(0))
+            }
+            is JamCmd.Remove -> {
+                put("k", "remove")
+                put("index", cmd.index.coerceAtLeast(0))
+            }
         }
     }
 
@@ -343,6 +354,11 @@ object JamProtocol {
             "prev" -> JamCmd.Prev
             "seek" -> JamCmd.Seek(obj.optLong("pos", 0L).coerceAtLeast(0L))
             "jump" -> JamCmd.Jump(obj.optInt("index", 0).coerceAtLeast(0))
+            "move" -> JamCmd.Move(
+                obj.optInt("from", 0).coerceAtLeast(0),
+                obj.optInt("to", 0).coerceAtLeast(0),
+            )
+            "remove" -> JamCmd.Remove(obj.optInt("index", 0).coerceAtLeast(0))
             else -> null
         }
     }

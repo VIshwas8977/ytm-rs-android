@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -66,6 +67,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
+    var showPlaylistImporter by remember { mutableStateOf(false) }
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri: Uri? ->
@@ -206,7 +208,8 @@ fun SettingsScreen(
                     var lyricsTlBytes by remember { mutableStateOf(0L) }
                     LaunchedEffect(cacheRevision) {
                         withContext(Dispatchers.IO) {
-                            audioBytes = dirSizeBytes(File(context.cacheDir, "audio_chunks"))
+                            audioBytes = dirSizeBytes(File(context.cacheDir, "audio_chunks")) +
+                                dirSizeBytes(File(context.cacheDir, "stream_cache"))
                             imageBytes = dirSizeBytes(File(context.cacheDir, "image_cache"))
                             lyricsTlBytes = dirSizeBytes(File(context.filesDir, "lyrics_tl_cache"))
                         }
@@ -226,6 +229,7 @@ fun SettingsScreen(
                             onClear = {
                                 scope.launch(Dispatchers.IO) {
                                     GooglevideoRangedDataSource.clearAllCaches()
+                                    StreamFileCache.clear(context)
                                     cacheRevision += 1
                                 }
                             },
@@ -852,6 +856,39 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "playlist_transfer_card") {
+                SettingsSectionCard(title = "Playlist Transfer") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showPlaylistImporter = true }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlaylistAdd,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Import from Spotify, Apple Music & CSV",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = "Paste a public playlist link or CSV/track list to match and save it to YouTube Music.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "settings_bottom_spacer") {
                 Spacer(Modifier.height(16.dp))
             }
@@ -860,6 +897,17 @@ fun SettingsScreen(
 
     if (showEqualizerSheet) {
         EqualizerSheet(onDismiss = { showEqualizerSheet = false })
+    }
+
+    if (showPlaylistImporter) {
+        PlaylistImporterSheet(
+            isSignedIn = account != null,
+            onSignInClick = {
+                showPlaylistImporter = false
+                onSignInClick()
+            },
+            onDismiss = { showPlaylistImporter = false },
+        )
     }
 
     if (showClearDownloadsConfirm) {

@@ -2,29 +2,42 @@ package com.grapedjuice.ytmrs
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import uniffi.ytm_android_bindings.TrackItem
@@ -64,11 +77,20 @@ fun QueueBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "Up Next (${queue.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+                Column {
+                    Text(
+                        text = "Up Next (${queue.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (queue.size > 1) {
+                        Text(
+                            text = "Hold & drag a song or handle to reorder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onToggleShuffle) {
                         Icon(
@@ -120,6 +142,22 @@ fun QueueBottomSheet(
                     )
                 }
             } else {
+                val density = LocalDensity.current
+                val haptics = LocalHapticFeedback.current
+                val rowStepPx = with(density) { 60.dp.toPx() }
+                val occurrenceKeys = remember(queue) {
+                    val counts = HashMap<String, Int>(queue.size)
+                    queue.map { entry ->
+                        val c = counts.getOrDefault(entry.track.id, 0)
+                        counts[entry.track.id] = c + 1
+                        "${entry.track.id}#$c"
+                    }
+                }
+                val latestQueue by rememberUpdatedState(queue)
+                val latestKeys by rememberUpdatedState(occurrenceKeys)
+                var draggedKey by remember { mutableStateOf<String?>(null) }
+                var dragAccumY by remember { mutableFloatStateOf(0f) }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -127,15 +165,41 @@ fun QueueBottomSheet(
                 ) {
                     itemsIndexed(
                         queue,
-                        key = { idx, item -> "${idx}_${item.track.id}" }
+                        key = { idx, _ -> occurrenceKeys[idx] }
                     ) { idx, entry ->
+                        val itemKey = occurrenceKeys[idx]
+                        val isDragged = draggedKey == itemKey
+                        val handleDragDelta: (Float) -> Unit = { deltaY ->
+                            val curQueue = latestQueue
+                            val curKeys = latestKeys
+                            val curPos = curKeys.indexOf(itemKey)
+                            if (curPos >= 0) {
+                                dragAccumY += deltaY
+                                if (dragAccumY > rowStepPx && curPos < curQueue.lastIndex) {
+                                    onMoveItem(curQueue[curPos].index, curQueue[curPos + 1].index)
+                                    dragAccumY -= rowStepPx
+                                } else if (dragAccumY < -rowStepPx && curPos > 0) {
+                                    onMoveItem(curQueue[curPos].index, curQueue[curPos - 1].index)
+                                    dragAccumY += rowStepPx
+                                }
+                            }
+                        }
                         QueueRow(
                             entry = entry,
-                            canMoveUp = idx > 0,
-                            canMoveDown = idx < queue.lastIndex,
+                            itemKey = itemKey,
+                            isDragged = isDragged,
+                            dragOffsetY = if (isDragged) dragAccumY else 0f,
                             onClick = { onJumpToIndex(entry.index) },
-                            onMoveUp = { onMoveItem(entry.index, entry.index - 1) },
-                            onMoveDown = { onMoveItem(entry.index, entry.index + 1) },
+                            onDragStart = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                draggedKey = itemKey
+                                dragAccumY = 0f
+                            },
+                            onDragEnd = {
+                                draggedKey = null
+                                dragAccumY = 0f
+                            },
+                            onDragDelta = handleDragDelta,
                             onRemove = { onRemoveItem(entry.index) },
                         )
                     }
@@ -148,23 +212,70 @@ fun QueueBottomSheet(
 @Composable
 private fun QueueRow(
     entry: QueueEntry,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    itemKey: String,
+    isDragged: Boolean,
+    dragOffsetY: Float,
     onClick: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onDragDelta: (Float) -> Unit,
     onRemove: () -> Unit,
 ) {
     val track = entry.track
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragged) 2f else 0f)
+            .graphicsLayer {
+                if (isDragged) {
+                    translationY = dragOffsetY
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                }
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (entry.isCurrent) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .background(
+                when {
+                    isDragged -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f)
+                    entry.isCurrent -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> Color.Transparent
+                }
+            )
+            .pointerInput(itemKey) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDragDelta(dragAmount.y)
+                    },
+                )
+            }
             .clickable(onClick = onClick)
-            .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            imageVector = Icons.Default.DragHandle,
+            contentDescription = "Drag to reorder",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(28.dp)
+                .padding(4.dp)
+                .pointerInput(itemKey) {
+                    detectDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.y)
+                        },
+                    )
+                },
+        )
+        Spacer(Modifier.width(4.dp))
         AsyncImage(
             model = track.thumbnailUrl,
             contentDescription = track.title,
@@ -203,12 +314,6 @@ private fun QueueRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
             Icon(Icons.Default.Close, contentDescription = "Remove from queue", modifier = Modifier.size(18.dp))
