@@ -4,15 +4,16 @@
   <p><strong>Native Android YouTube Music client powered by Rust <code>ytm-core</code>, UniFFI, Jetpack Compose, and Media3 ExoPlayer.</strong></p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.29/ytm-rs-v0.4.2-android.29-arm64-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest/download/app-release.apk"><img src="https://img.shields.io/github/v/release/VIshwas8977/ytm-rs-android?style=flat-square&color=ff4e45&label=Download%20APK" alt="Download latest Android APK"></a>
     <img src="https://img.shields.io/badge/platform-Android%208%2B%20(arm64--v8a)-333?style=flat-square" alt="Android 8+ arm64-v8a">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/VIshwas8977/ytm-rs-android?style=flat-square&color=333" alt="License: GPL-3.0"></a>
   </p>
 
   <p>
-    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.29/ytm-rs-v0.4.2-android.29-arm64-release.apk"><strong>Direct Download APK (v0.4.2-android.29)</strong></a> ·
+    <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest/download/app-release.apk"><strong>Direct Download APK (v0.4.2-android.30)</strong></a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="https://github.com/VIshwas8977/ytm-rs-android/releases/latest">Release Notes</a> ·
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#features">Features</a> ·
     <a href="#building-from-source">Build from Source</a>
   </p>
@@ -24,11 +25,30 @@
 
 Prebuilt R8-minified release APKs (`arm64-v8a`, Android 8.0+ / API 26+):
 
-### Latest: [`v0.4.2-android.29`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.29)
-- **Direct APK Asset:** [`ytm-rs-v0.4.2-android.29-arm64-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.29/ytm-rs-v0.4.2-android.29-arm64-release.apk)
-- **Highlights:** Fixes **Jam chat message alignment/duplication glitch** (stable per-session `chatClientId` + explicit `isMine` so your own messages always stay on the right with double ticks, even across reconnects) and upgrades the Jam chat UI (grouped WhatsApp-style snug bubbles, friend avatars, pulsing typing dots, scroll-to-bottom button, responsive height, compact switcher & composer). See [CHANGELOG.md](CHANGELOG.md) for full release history.
+### Latest: [`v0.4.2-android.30`](https://github.com/VIshwas8977/ytm-rs-android/releases/tag/v0.4.2-android.30)
+- **Direct APK Asset:** [`app-release.apk`](https://github.com/VIshwas8977/ytm-rs-android/releases/download/v0.4.2-android.30/app-release.apk)
+- **Highlights:** Hold & drag to reorder songs in the queue (both normal mode and Jam sessions), faster song loading & next-track prefetching using the parallel download engine, and a built-in Playlist Importer in Settings (Spotify, Apple Music, YouTube Music, and CSV/text). See [CHANGELOG.md](CHANGELOG.md) for full release history.
 
 > **Install note:** Tap the direct `.apk` asset link above and open it on your Android (`arm64-v8a`) phone. Future versions prompt automatically on cold boot (or check manually in **Settings → App updates**).
+
+## Screenshots
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><strong>3D CD Deck Home</strong><br><img src="docs/screenshots/home-cd-deck.jpg" alt="3D CD Deck Home" width="210"></td>
+      <td align="center"><strong>Now Playing (Ambilight)</strong><br><img src="docs/screenshots/now-playing-ambilight.jpg" alt="Now Playing Ambilight" width="210"></td>
+      <td align="center"><strong>Synced Lyrics</strong><br><img src="docs/screenshots/synced-lyrics.jpg" alt="Synced Lyrics" width="210"></td>
+      <td align="center"><strong>Empty CD Deck</strong><br><img src="docs/screenshots/home-cd-deck-empty.jpg" alt="Empty CD Deck" width="210"></td>
+    </tr>
+    <tr>
+      <td align="center"><strong>Privacy & Cache</strong><br><img src="docs/screenshots/settings-privacy.jpg" alt="Privacy and Telemetry Settings" width="210"></td>
+      <td align="center"><strong>Audio & Playback</strong><br><img src="docs/screenshots/settings-audio.jpg" alt="Audio and Playback Settings" width="210"></td>
+      <td align="center"><strong>Downloads & Storage</strong><br><img src="docs/screenshots/settings-downloads.jpg" alt="Downloads and Storage Settings" width="210"></td>
+      <td align="center"><strong>Lyrics & Appearance</strong><br><img src="docs/screenshots/settings-appearance.jpg" alt="Lyrics and Appearance Settings" width="210"></td>
+    </tr>
+  </table>
+</div>
 
 ## Features
 
