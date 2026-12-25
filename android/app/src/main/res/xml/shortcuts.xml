@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="liked_songs"
+        android:enabled="true"
+        android:icon="@android:drawable/btn_star_big_on"
+        android:shortcutShortLabel="@string/shortcut_liked_short"
+        android:shortcutLongLabel="@string/shortcut_liked_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.grapedjuice.ytmrs"
+            android:targetClass="com.grapedjuice.ytmrs.MainActivity"
+            android:data="ytmrs://shortcut/liked" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="downloads"
+        android:enabled="true"
+        android:icon="@android:drawable/stat_sys_download_done"
+        android:shortcutShortLabel="@string/shortcut_downloads_short"
+        android:shortcutLongLabel="@string/shortcut_downloads_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.grapedjuice.ytmrs"
+            android:targetClass="com.grapedjuice.ytmrs.MainActivity"
+            android:data="ytmrs://shortcut/downloads" />
+    </shortcut>
+</shortcuts>

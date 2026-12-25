@@ -76,13 +76,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -259,6 +262,7 @@ class MainViewModel(
             size > 20
     }
     private var autoRadioJob: kotlinx.coroutines.Job? = null
+    private var scrobbleJob: kotlinx.coroutines.Job? = null
     private var jamClient: JamClient? = null
     private var jamChatClient: JamChatClient? = null
     private var jamChatPruneJob: kotlinx.coroutines.Job? = null
@@ -303,6 +307,13 @@ class MainViewModel(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             controller?.let { syncQueueFromController(it) }
+            val currentSettings = _state.value.settings
+            if (!currentSettings.privateMode) {
+                TrackMediaMapper.toTrackItem(mediaItem)?.let { track ->
+                    ListeningHistoryStore.recordPlay(application, track)
+                    scheduleListenBrainzScrobble(track, currentSettings)
+                }
+            }
             if (!isApplyingJamState) {
                 broadcastJamStateIfHost()
             }
@@ -1311,6 +1322,10 @@ class MainViewModel(
             LibrarySubTab.DOWNLOADS -> {
                 DownloadsStore.ensureLoaded(application)
             }
+
+            LibrarySubTab.HISTORY -> {
+                ListeningHistoryStore.ensureLoaded(application)
+            }
         }
     }
 
@@ -1525,6 +1540,37 @@ class MainViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    fun openSharedSong(videoId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(statusNote = "Opening song...", error = null) }
+            val mixTracks = runCatching {
+                withContext(Dispatchers.IO) { bridge.startMix(videoId, null) }
+            }.getOrDefault(emptyList())
+            val primary = mixTracks.firstOrNull { it.id == videoId }
+                ?: mixTracks.firstOrNull()
+                ?: TrackItem(
+                    id = videoId,
+                    title = "YouTube Music Track",
+                    artists = "",
+                    artistId = null,
+                    album = null,
+                    albumId = null,
+                    durationSecs = null,
+                    plays = null,
+                    thumbnailUrl = null,
+                    isExplicit = false,
+                    isVideo = false,
+                )
+            if (mixTracks.isNotEmpty()) {
+                val idx = mixTracks.indexOfFirst { it.id == primary.id }.coerceAtLeast(0)
+                playTrackList(mixTracks, idx)
+            } else {
+                playTrack(primary)
+            }
+            _state.update { it.copy(showNowPlaying = true, statusNote = null) }
         }
     }
 
@@ -2310,6 +2356,36 @@ class MainViewModel(
     }
 
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private fun scheduleListenBrainzScrobble(track: TrackItem, settings: AppSettings) {
+        scrobbleJob?.cancel()
+        if (!settings.listenBrainzEnabled || settings.privateMode) return
+        val token = ListenBrainzTokenStore.loadToken(application)
+        if (token.isBlank()) return
+        val trackId = track.id
+        val durationMs = (track.durationSecs?.toLong() ?: 180L) * 1000L
+        val waitMs = minOf(30_000L, maxOf(5_000L, durationMs / 2L))
+        scrobbleJob = viewModelScope.launch {
+            ListenBrainzClient.submitPlayingNow(token, track)
+            kotlinx.coroutines.delay(waitMs)
+            val latestSettings = _state.value.settings
+            if (!latestSettings.listenBrainzEnabled || latestSettings.privateMode) return@launch
+            if (controller?.currentMediaItem?.mediaId == trackId && controller?.isPlaying == true) {
+                ListenBrainzClient.submitListen(token, track, System.currentTimeMillis() / 1000L)
+            }
+        }
+    }
+
+    fun restoreBackup(payload: AppBackupPayload) {
+        updateSettings(payload.settings)
+        if (payload.cdDeck.isNotEmpty()) {
+            homeCollectionsStore.saveCdDeck(payload.cdDeck)
+            _state.update { it.copy(homeCdDeck = payload.cdDeck) }
+        }
+        if (payload.history.isNotEmpty()) {
+            ListeningHistoryStore.replaceAll(application, payload.history)
+        }
+    }
+
     fun clearAllCaches() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -3329,14 +3405,19 @@ class MainActivity : ComponentActivity() {
         }
 
         maybeRequestNotificationPermissionOnLaunch()
-        handleSearchIntent(intent)
-        handleJamIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
-            MaterialTheme(colorScheme = YtmDarkColorScheme) {
+            val rootState by viewModel.state.collectAsState()
+            val scheme = rememberYtmColorScheme(
+                themeMode = rootState.settings.themeMode,
+                dynamicColorEnabled = rootState.settings.dynamicColorEnabled,
+                amoledBlack = rootState.settings.amoledBlack,
+            )
+            MaterialTheme(colorScheme = scheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = YtmPalette.CanvasBase,
+                    color = MaterialTheme.colorScheme.background,
                 ) {
                     YtmScreen(
                         viewModel = viewModel,
@@ -3360,8 +3441,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleSearchIntent(intent)
-        handleJamIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -3377,19 +3457,9 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun handleSearchIntent(intent: Intent?) {
-        intent?.getStringExtra("query")?.takeIf { it.isNotBlank() }?.let { q ->
-            viewModel.selectTab(AppTab.SEARCH)
-            viewModel.updateQuery(q)
-            viewModel.search(autoplayFirst = intent.getBooleanExtra("autoplay", false))
-        }
-    }
-
-    private fun handleJamIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        val codeParam = data.getQueryParameter("c") ?: data.getQueryParameter("code") ?: return
-        val normalized = JamProtocol.normalizeCode(codeParam) ?: return
-        viewModel.joinJam(normalized)
+    private fun handleIncomingIntent(intent: Intent?) {
+        val target = DeepLinkRouter.parseIntent(intent) ?: return
+        DeepLinkRouter.dispatch(target, viewModel)
     }
 
     private fun maybeRequestNotificationPermissionOnLaunch() {
@@ -3698,10 +3768,14 @@ fun YtmScreen(
     }
 
     val songPalette = rememberAnimatedSongPalette(state.currentTrack?.thumbnailUrl)
-    val rootBrush = if (state.settings.amoledBlack) {
-        Brush.verticalGradient(listOf(Color.Black, Color.Black))
-    } else {
-        Brush.verticalGradient(
+    val isLightBg = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val isExpandedWidth = LocalConfiguration.current.screenWidthDp >= 600
+    val rootBrush = when {
+        isLightBg -> Brush.verticalGradient(
+            listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)
+        )
+        state.settings.amoledBlack -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        else -> Brush.verticalGradient(
             0.0f to songPalette.topColor,
             0.36f to songPalette.midColor,
             0.72f to YtmPalette.CanvasBase,
@@ -3713,7 +3787,34 @@ fun YtmScreen(
             .fillMaxSize()
             .background(rootBrush)
     ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (isExpandedWidth) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    NavigationRailItem(
+                        selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.HOME) },
+                        icon = { Icon(Icons.Default.Home, contentDescription = stringResource(R.string.nav_home)) },
+                        label = { Text(stringResource(R.string.nav_home), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                    NavigationRailItem(
+                        selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                        icon = { Icon(Icons.Default.Search, contentDescription = stringResource(R.string.nav_search)) },
+                        label = { Text(stringResource(R.string.nav_search), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                    NavigationRailItem(
+                        selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
+                        onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = stringResource(R.string.nav_library)) },
+                        label = { Text(stringResource(R.string.nav_library), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
         Scaffold(
+            modifier = Modifier.weight(1f),
             containerColor = Color.Transparent,
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -3732,47 +3833,28 @@ fun YtmScreen(
                             onSeek = viewModel::seekTo,
                         )
                     }
-                    HorizontalDivider(thickness = 0.5.dp, color = YtmPalette.Hairline)
-                    NavigationBar(containerColor = YtmPalette.NavBar) {
-                        NavigationBarItem(
-                            selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
-                            onClick = { viewModel.selectTab(AppTab.HOME) },
-                            icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                            label = { Text("Home") },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = Color.White,
-                                indicatorColor = Color.Transparent,
-                                unselectedIconColor = YtmPalette.TextSecondary,
-                                unselectedTextColor = YtmPalette.TextSecondary,
-                            ),
-                        )
-                        NavigationBarItem(
-                            selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
-                            onClick = { viewModel.selectTab(AppTab.SEARCH) },
-                            icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                            label = { Text("Search") },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = Color.White,
-                                indicatorColor = Color.Transparent,
-                                unselectedIconColor = YtmPalette.TextSecondary,
-                                unselectedTextColor = YtmPalette.TextSecondary,
-                            ),
-                        )
-                        NavigationBarItem(
-                            selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
-                            onClick = { viewModel.selectTab(AppTab.LIBRARY) },
-                            icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Library") },
-                            label = { Text("Library") },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = Color.White,
-                                indicatorColor = Color.Transparent,
-                                unselectedIconColor = YtmPalette.TextSecondary,
-                                unselectedTextColor = YtmPalette.TextSecondary,
-                            ),
-                        )
+                    if (!isExpandedWidth) {
+                        HorizontalDivider(thickness = 0.5.dp, color = YtmPalette.Hairline)
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            NavigationBarItem(
+                                selected = state.currentTab == AppTab.HOME && state.detailStack.isEmpty(),
+                                onClick = { viewModel.selectTab(AppTab.HOME) },
+                                icon = { Icon(Icons.Default.Home, contentDescription = stringResource(R.string.nav_home)) },
+                                label = { Text(stringResource(R.string.nav_home), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                            NavigationBarItem(
+                                selected = state.currentTab == AppTab.SEARCH && state.detailStack.isEmpty(),
+                                onClick = { viewModel.selectTab(AppTab.SEARCH) },
+                                icon = { Icon(Icons.Default.Search, contentDescription = stringResource(R.string.nav_search)) },
+                                label = { Text(stringResource(R.string.nav_search), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                            NavigationBarItem(
+                                selected = state.currentTab == AppTab.LIBRARY && state.detailStack.isEmpty(),
+                                onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                                icon = { Icon(Icons.Default.LibraryMusic, contentDescription = stringResource(R.string.nav_library)) },
+                                label = { Text(stringResource(R.string.nav_library), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
                     }
                 }
             }
@@ -4021,10 +4103,12 @@ fun YtmScreen(
                     SettingsScreen(
                         settings = state.settings,
                         account = state.account,
+                        cdDeck = state.homeCdDeck,
                         downloadsSnapshot = downloadsSnapshot,
                         updateState = state.updateState,
                         onBack = viewModel::dismissSettings,
                         onUpdateSettings = viewModel::updateSettings,
+                        onRestoreBackup = viewModel::restoreBackup,
                         onClearCaches = viewModel::clearAllCaches,
                         onClearAllDownloads = viewModel::clearAllDownloads,
                         onCheckForUpdates = viewModel::checkForUpdates,
@@ -4303,6 +4387,7 @@ fun YtmScreen(
                 }
                 }
             }
+        }
         }
 
         AnimatedVisibility(
@@ -4729,15 +4814,6 @@ private fun formatSecs(totalSecs: Long): String {
     return "%d:%02d".format(m, rem)
 }
 
-
-internal fun sharePlainText(context: Context, subject: String, text: String) {
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, "$subject\n$text")
-    }
-    context.startActivity(Intent.createChooser(send, "Share"))
-}
 
 internal const val NO_INTERNET_MESSAGE =
     "Connect to the internet, or open the Downloads tab in Library to play offline music."

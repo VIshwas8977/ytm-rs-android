@@ -12,6 +12,12 @@ enum class DownloadAudioFormat(val key: String, val label: String, val shortLabe
     OPUS("opus", "Opus (.opus)", "Opus"),
 }
 
+enum class AppThemeMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("System"),
+}
+
 enum class LyricsSizeOption(val label: String, val activeSp: Float, val inactiveSp: Float) {
     COMPACT("Compact", 23f, 22f),
     STANDARD("Standard", 28f, 27f),
@@ -46,12 +52,15 @@ data class AppSettings(
     val ambilightEnabled: Boolean = true,
     val ambilightIntensity: AmbilightIntensity = AmbilightIntensity.MEDIUM,
     val amoledBlack: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val dynamicColorEnabled: Boolean = false,
     val homeRecommendationsFeed: Boolean = false,
     val restoreLastTrackOnLaunch: Boolean = false,
     val downloadTreeUri: String? = null,
     val downloadFolderLabel: String = "App Music / ytm-rs",
     val downloadFormat: DownloadAudioFormat = DownloadAudioFormat.FLAC_OR_AAC,
     val downloadWifiOnly: Boolean = false,
+    val listenBrainzEnabled: Boolean = false,
 ) {
     fun toClientSettingsInput(): ClientSettingsInput = ClientSettingsInput(
         privateMode = privateMode,
@@ -107,6 +116,9 @@ internal class AppSettingsStore(context: Context) {
         val ambilightName = prefs.getString(KEY_AMBILIGHT_INTENSITY, AmbilightIntensity.MEDIUM.name)
         val ambilightIntensity = AmbilightIntensity.entries.firstOrNull { it.name == ambilightName }
             ?: AmbilightIntensity.MEDIUM
+        val themeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.DARK.name)
+        val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeName }
+            ?: AppThemeMode.DARK
         return AppSettings(
             privateMode = prefs.getBoolean(KEY_PRIVATE_MODE, false),
             externalLyrics = prefs.getBoolean(KEY_EXTERNAL_LYRICS, true),
@@ -123,6 +135,8 @@ internal class AppSettingsStore(context: Context) {
             ambilightEnabled = prefs.getBoolean(KEY_AMBILIGHT_ENABLED, true),
             ambilightIntensity = ambilightIntensity,
             amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
+            themeMode = themeMode,
+            dynamicColorEnabled = prefs.getBoolean(KEY_DYNAMIC_COLOR, false),
             homeRecommendationsFeed = prefs.getBoolean(KEY_HOME_RECOMMENDATIONS_FEED, false),
             restoreLastTrackOnLaunch = prefs.getBoolean(KEY_RESTORE_LAST_TRACK, false),
             downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, null),
@@ -130,6 +144,7 @@ internal class AppSettingsStore(context: Context) {
                 ?: "App Music / ytm-rs",
             downloadFormat = downloadFormat,
             downloadWifiOnly = prefs.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, false),
+            listenBrainzEnabled = prefs.getBoolean(KEY_LISTENBRAINZ_ENABLED, false),
         )
     }
 
@@ -150,12 +165,15 @@ internal class AppSettingsStore(context: Context) {
             .putBoolean(KEY_AMBILIGHT_ENABLED, settings.ambilightEnabled)
             .putString(KEY_AMBILIGHT_INTENSITY, settings.ambilightIntensity.name)
             .putBoolean(KEY_AMOLED_BLACK, settings.amoledBlack)
+            .putString(KEY_THEME_MODE, settings.themeMode.name)
+            .putBoolean(KEY_DYNAMIC_COLOR, settings.dynamicColorEnabled)
             .putBoolean(KEY_HOME_RECOMMENDATIONS_FEED, settings.homeRecommendationsFeed)
             .putBoolean(KEY_RESTORE_LAST_TRACK, settings.restoreLastTrackOnLaunch)
             .putString(KEY_DOWNLOAD_TREE_URI, settings.downloadTreeUri)
             .putString(KEY_DOWNLOAD_FOLDER_LABEL, settings.downloadFolderLabel)
             .putString(KEY_DOWNLOAD_FORMAT, settings.downloadFormat.name)
             .putBoolean(KEY_DOWNLOAD_WIFI_ONLY, settings.downloadWifiOnly)
+            .putBoolean(KEY_LISTENBRAINZ_ENABLED, settings.listenBrainzEnabled)
             .apply()
     }
 
@@ -176,11 +194,14 @@ internal class AppSettingsStore(context: Context) {
         private const val KEY_AMBILIGHT_ENABLED = "ambilight_enabled"
         private const val KEY_AMBILIGHT_INTENSITY = "ambilight_intensity"
         private const val KEY_AMOLED_BLACK = "amoled_black"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
         private const val KEY_HOME_RECOMMENDATIONS_FEED = "home_recommendations_feed"
         private const val KEY_RESTORE_LAST_TRACK = "restore_last_track_on_launch"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
         private const val KEY_DOWNLOAD_FOLDER_LABEL = "download_folder_label"
         private const val KEY_DOWNLOAD_FORMAT = "download_format"
         private const val KEY_DOWNLOAD_WIFI_ONLY = "download_wifi_only"
+        private const val KEY_LISTENBRAINZ_ENABLED = "listenbrainz_enabled"
     }
 }

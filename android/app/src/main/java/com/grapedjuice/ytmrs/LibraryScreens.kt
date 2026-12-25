@@ -83,6 +83,7 @@ enum class LibrarySubTab(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     DOWNLOADS("Downloads"),
+    HISTORY("History"),
 }
 
 enum class LibraryCardSortOption(val label: String, val shortLabel: String) {
@@ -502,7 +503,7 @@ fun LibraryScreen(
                             },
                         )
 
-                        LibrarySubTab.DOWNLOADS -> Unit
+                        LibrarySubTab.DOWNLOADS, LibrarySubTab.HISTORY -> Unit
                     }
                 }
                 IconButton(onClick = onRefreshCurrentTab, modifier = Modifier.size(36.dp)) {
@@ -574,6 +575,12 @@ fun LibraryScreen(
                 onCancelDownload = onCancelDownload,
                 onRemovePlaylist = onRemoveDownloadedPlaylist,
                 onRemoveTrack = onRemoveDownloadedTrack,
+            )
+
+            LibrarySubTab.HISTORY -> HistoryTabContent(
+                currentTrackId = currentTrackId,
+                onPlayTracks = onPlayTracks,
+                onOpenSongMenu = onOpenSongMenu,
             )
         }
     }

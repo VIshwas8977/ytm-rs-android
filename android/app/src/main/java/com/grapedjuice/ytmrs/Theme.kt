@@ -1,17 +1,23 @@
 package com.grapedjuice.ytmrs
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -290,6 +296,41 @@ internal val YtmDarkColorScheme = darkColorScheme(
     onSurface = YtmPalette.TextPrimary,
     onSurfaceVariant = YtmPalette.TextSecondary,
 )
+
+internal val YtmLightColorScheme = lightColorScheme(
+    primary = YtmPalette.RedAccent,
+    onPrimary = Color.White,
+    background = Color(0xFFF6F7F9),
+    surface = Color.White,
+    surfaceVariant = Color(0xFFE9ECEF),
+    onBackground = Color(0xFF111315),
+    onSurface = Color(0xFF111315),
+    onSurfaceVariant = Color(0xFF5A626B),
+)
+
+@Composable
+internal fun rememberYtmColorScheme(
+    themeMode: AppThemeMode,
+    dynamicColorEnabled: Boolean,
+    amoledBlack: Boolean,
+): ColorScheme {
+    val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+    val useDark = when (themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> systemDark
+    }
+    if (dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dyn = if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        return if (useDark && amoledBlack) dyn.copy(background = Color.Black, surface = Color(0xFF0A0A0A)) else dyn
+    }
+    return if (useDark) {
+        if (amoledBlack) YtmDarkColorScheme.copy(background = Color.Black) else YtmDarkColorScheme
+    } else {
+        YtmLightColorScheme
+    }
+}
 
 internal fun formatPlayCount(plays: ULong?): String? {
     val count = plays?.toDouble() ?: return null

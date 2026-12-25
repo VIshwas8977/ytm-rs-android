@@ -32,6 +32,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ytmrs" android:host="jam" />
+                <data android:scheme="ytmrs" android:host="shortcut" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -51,7 +52,45 @@
                     android:host="grapedjuice.github.io"
                     android:pathPrefix="/ytm-rs/jam" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="music.youtube.com" android:pathPrefix="/watch" />
+                <data android:host="music.youtube.com" android:pathPrefix="/playlist" />
+                <data android:host="music.youtube.com" android:pathPrefix="/browse" />
+                <data android:host="music.youtube.com" android:pathPrefix="/channel" />
+                <data android:host="youtube.com" android:pathPrefix="/watch" />
+                <data android:host="youtube.com" android:pathPrefix="/playlist" />
+                <data android:host="www.youtube.com" android:pathPrefix="/watch" />
+                <data android:host="www.youtube.com" android:pathPrefix="/playlist" />
+                <data android:host="m.youtube.com" android:pathPrefix="/watch" />
+                <data android:host="m.youtube.com" android:pathPrefix="/playlist" />
+                <data android:host="youtu.be" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <receiver
+            android:name=".NowPlayingWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_now_playing_info" />
+        </receiver>
 
         <service
             android:name=".PlaybackService"

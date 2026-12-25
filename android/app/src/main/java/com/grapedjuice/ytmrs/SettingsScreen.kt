@@ -4,6 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,12 +20,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,10 +67,12 @@ import uniffi.ytm_android_bindings.AudioPreferenceValue
 fun SettingsScreen(
     settings: AppSettings,
     account: AccountInfo?,
+    cdDeck: List<HomeCdPlaylist> = emptyList(),
     downloadsSnapshot: DownloadsSnapshot = DownloadsSnapshot(),
     updateState: AppUpdateState = AppUpdateState(),
     onBack: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
+    onRestoreBackup: (AppBackupPayload) -> Unit = {},
     onClearCaches: () -> Unit,
     onClearAllDownloads: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
@@ -66,8 +83,45 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showPlaylistImporter by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    BackupRestoreManager.writeToUri(context, uri, settings, cdDeck)
+                }.onSuccess {
+                    android.widget.Toast.makeText(context, "Backup exported (no cookies or tokens included)", android.widget.Toast.LENGTH_SHORT).show()
+                }.onFailure { e ->
+                    android.widget.Toast.makeText(context, "Export failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    BackupRestoreManager.readFromUri(context, uri, settings)
+                }.onSuccess { payload ->
+                    onRestoreBackup(payload)
+                    android.widget.Toast.makeText(
+                        context,
+                        "Restored settings, ${payload.cdDeck.size} CDs & ${payload.history.size} plays",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { e ->
+                    android.widget.Toast.makeText(context, "Import failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri: Uri? ->
@@ -118,7 +172,11 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "privacy_card") {
-                SettingsSectionCard(title = "Privacy & Telemetry") {
+                SettingsSectionCard(
+                    title = "Privacy & data",
+                    subtitle = "Incognito mode, local caches & listening history",
+                    icon = Icons.Default.Lock,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -201,6 +259,67 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showClearHistoryConfirm = true }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = YtmPalette.TextPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Clear listening history",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                            Text(
+                                text = "Delete locally stored play counts, recently played tracks, and monthly recaps.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmPalette.TextSecondary,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Backup & restore",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = "Export or import settings, CD deck, and history as a JSON file. Cookies and login tokens are never included.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { exportBackupLauncher.launch("ytm-rs-backup.json") },
+                            ) {
+                                Text("Export backup")
+                            }
+                            OutlinedButton(
+                                onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) },
+                            ) {
+                                Text("Import backup")
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
                     val scope = rememberCoroutineScope()
                     var cacheRevision by remember { mutableIntStateOf(0) }
                     var audioBytes by remember { mutableStateOf(0L) }
@@ -261,7 +380,11 @@ fun SettingsScreen(
             }
 
             item(key = "playback_card") {
-                SettingsSectionCard(title = "Audio & Playback (YTM + Apple Music)") {
+                SettingsSectionCard(
+                    title = "Playback & audio",
+                    subtitle = "Codec quality, equalizer, ListenBrainz & sleep timer",
+                    icon = Icons.Default.GraphicEq,
+                ) {
                     SettingsSwitchRow(
                         title = "Sound Check",
                         subtitle = "Apple Music-style loudness normalization across songs.",
@@ -369,6 +492,70 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
+                    var lbToken by remember { mutableStateOf(ListenBrainzTokenStore.loadToken(context)) }
+                    var lbStatus by remember { mutableStateOf<String?>(null) }
+                    var lbTesting by remember { mutableStateOf(false) }
+
+                    SettingsSwitchRow(
+                        title = "ListenBrainz scrobbling",
+                        subtitle = "Optional scrobbling to ListenBrainz (off by default; paused in Incognito).",
+                        checked = settings.listenBrainzEnabled,
+                        onCheckedChange = { onUpdateSettings(settings.copy(listenBrainzEnabled = it)) },
+                    )
+                    AnimatedVisibility(visible = settings.listenBrainzEnabled) {
+                        Column(
+                            modifier = Modifier.padding(bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = lbToken,
+                                onValueChange = {
+                                    lbToken = it
+                                    lbStatus = null
+                                },
+                                label = { Text("ListenBrainz user token") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        ListenBrainzTokenStore.saveToken(context, lbToken)
+                                        lbStatus = "Token saved locally"
+                                    },
+                                ) {
+                                    Text("Save token")
+                                }
+                                OutlinedButton(
+                                    enabled = !lbTesting && lbToken.isNotBlank(),
+                                    onClick = {
+                                        ListenBrainzTokenStore.saveToken(context, lbToken)
+                                        lbTesting = true
+                                        lbStatus = null
+                                        scope.launch {
+                                            ListenBrainzClient.validateToken(lbToken)
+                                                .onSuccess { user -> lbStatus = "Connected as $user" }
+                                                .onFailure { err -> lbStatus = err.message ?: "Validation failed" }
+                                            lbTesting = false
+                                        }
+                                    },
+                                ) {
+                                    Text(if (lbTesting) "Testing..." else "Test token")
+                                }
+                            }
+                            lbStatus?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = YtmPalette.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
                     val activeSleepLabel by PlaybackSleepTimer.label.collectAsState()
                     Column(modifier = Modifier.padding(vertical = 10.dp)) {
                         Row(
@@ -429,7 +616,11 @@ fun SettingsScreen(
             }
 
             item(key = "downloads_card") {
-                SettingsSectionCard(title = "Downloads & Storage") {
+                SettingsSectionCard(
+                    title = "Downloads & storage",
+                    subtitle = "Save folder, FLAC/AAC/Opus format & Wi-Fi only",
+                    icon = Icons.Default.Download,
+                ) {
                     val destSubtitle = remember(settings.downloadTreeUri, settings.downloadFolderLabel, context) {
                         if (settings.downloadTreeUri != null) {
                             "${settings.downloadFolderLabel} (Custom folder)"
@@ -575,7 +766,11 @@ fun SettingsScreen(
             }
 
             item(key = "lyrics_appearance_card") {
-                SettingsSectionCard(title = "Lyrics & Appearance (Apple Music)") {
+                SettingsSectionCard(
+                    title = "Lyrics & appearance",
+                    subtitle = "Translations, romanization, Ambilight & Home layout",
+                    icon = Icons.Default.Lyrics,
+                ) {
                     SettingsSwitchRow(
                         title = "Lyrics focus blur",
                         subtitle = "Softly blur distant lines while following active lyrics (Android 12+).",
@@ -665,6 +860,48 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = YtmPalette.Hairline)
 
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Text(
+                            text = "App theme",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = YtmPalette.TextPrimary,
+                        )
+                        Text(
+                            text = "Switch between Dark, Light, or follow your system theme.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtmPalette.TextSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppThemeMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.themeMode == mode,
+                                    onClick = { onUpdateSettings(settings.copy(themeMode = mode)) },
+                                    label = { Text(mode.label) },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
+                    SettingsSwitchRow(
+                        title = "Material You (Dynamic color)",
+                        subtitle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            "Adapt accent and surface colors from your wallpaper."
+                        } else {
+                            "Requires Android 12 or newer."
+                        },
+                        checked = settings.dynamicColorEnabled,
+                        onCheckedChange = {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                onUpdateSettings(settings.copy(dynamicColorEnabled = it))
+                            }
+                        },
+                    )
+
+                    HorizontalDivider(color = YtmPalette.Hairline)
+
                     SettingsSwitchRow(
                         title = "YouTube Music recommendations Home",
                         subtitle = "Switch Home from the 3D CD carousel to YouTube Music Speed Dial, Song Mixes, and shelves.",
@@ -675,7 +912,11 @@ fun SettingsScreen(
             }
 
             item(key = "account_about_card") {
-                SettingsSectionCard(title = "Account & About") {
+                SettingsSectionCard(
+                    title = "Account & about",
+                    subtitle = "Google account, app updates & debug log",
+                    icon = Icons.Default.AccountCircle,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -857,7 +1098,11 @@ fun SettingsScreen(
             }
 
             item(key = "playlist_transfer_card") {
-                SettingsSectionCard(title = "Playlist Transfer") {
+                SettingsSectionCard(
+                    title = "Playlist transfer",
+                    subtitle = "Import playlists from Spotify, Apple Music & CSV",
+                    icon = Icons.Default.PlaylistAdd,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -937,30 +1182,101 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            containerColor = SheetSurfaceColor,
+            titleContentColor = Color.White,
+            textContentColor = YtmPalette.TextPrimary,
+            title = { Text("Clear listening history?") },
+            text = { Text("This deletes all locally stored play counts, recently played tracks, and monthly recaps from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        ListeningHistoryStore.clearHistory(context)
+                    },
+                ) {
+                    Text("Clear", color = YtmPalette.CoralAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun SettingsSectionCard(
     title: String,
+    subtitle: String,
+    icon: ImageVector,
+    initiallyExpanded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(YtmPalette.Surface.copy(alpha = 0.92f))
-            .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(16.dp)),
     ) {
-        Text(
-            text = title.uppercase(),
-            fontSize = 11.sp,
-            letterSpacing = 1.sp,
-            fontWeight = FontWeight.Bold,
-            color = YtmPalette.TextSecondary,
-        )
-        Spacer(Modifier.height(10.dp))
-        content()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = YtmPalette.TextPrimary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YtmPalette.TextPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = YtmPalette.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = YtmPalette.TextSecondary,
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = tween(160)) + fadeIn(animationSpec = tween(140)),
+            exit = shrinkVertically(animationSpec = tween(130)) + fadeOut(animationSpec = tween(90)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            ) {
+                HorizontalDivider(color = YtmPalette.Hairline)
+                Spacer(Modifier.height(10.dp))
+                content()
+            }
+        }
     }
 }
 

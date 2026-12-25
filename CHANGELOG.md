@@ -2,6 +2,17 @@
 
 All notable Android releases of **ytm-rs Android**.
 
+## v0.4.2-android.33
+- **Links & sharing:** Added `DeepLinkRouter` / `YtmLinkParser` and Android intent filters (`ACTION_VIEW` and `ACTION_SEND` `text/plain`) to open `music.youtube.com`, `youtube.com`, and `youtu.be` song, album (`MPREb_` / `OLAK5uy_`), playlist, and artist links directly in the app, including links shared from other apps.
+- **Listening history (device-only):** Added `ListeningHistoryStore` (`listening_history.json`) and **Library → History** with **Recently Played**, **Top Songs**, **Top Artists**, and a **Monthly Recap** card (skipped in Incognito mode), plus **Clear history**.
+- **Home screen widget & app shortcuts:** Added `NowPlayingWidgetProvider` (cover art, title, artist, previous/play-pause/next controls) and static launcher app shortcuts for **Liked Songs** and **Downloads**.
+- **Collapsible Settings UI:** Converted every Settings category into a clean, YouTube Music–style collapsible dropdown card with snappy expand/collapse animations.
+- **Backup & restore:** Export and import settings, Home 3D CD deck, and listening history as JSON (`BackupRestoreManager`) without ever including cookies or login tokens.
+- **Optional ListenBrainz scrobbling:** Off by default, paused in Incognito, token stored locally and never included in backups or logs, with `playing_now`, `single` scrobbling, and token validation.
+- **Light theme, Material You & responsive layout:** Added `Dark` / `Light` / `System` theme selector, Android 12+ Material You dynamic color, and a left-hand `NavigationRail` on tablet and landscape widths (`screenWidthDp >= 600`).
+- **Accessibility & CI:** Added string resources, TalkBack labels, large-font ellipsis guards, unit tests (`YtmLinkParserTest`, `ListeningHistoryTest`, `BackupRestoreTest`, `ListenBrainzTest`, `JamProtocolTest`, `LyricsRomanizerTest`, `PlaylistImporterTest`), and `.github/workflows/android-ci.yml`.
+- **Clean single-player playback:** Removed experimental AutoMix and Crossfade for reliable gapless/standard playback.
+
 ## v0.4.2-android.29
 - **Fixed Jam chat bubble alignment glitch:** your own messages now use a stable per-session `chatClientId` and explicit `isMine` flag (plus duplicate-ID guard), so your messages always stay right-aligned with ruby gradient + double checkmarks even if the Jam WebSocket reconnects or assigns a new `youId`.
 - **Polished Jam & Chat UI:** responsive sheet height (`fillMaxHeight(0.68f)` + `imePadding`), compact header with live green connection dot + close button, sleek **Room | Chat** segmented control, snug `IntrinsicSize.Max` WhatsApp-style bubbles with grouped consecutive messages, colored initial avatars for friends, pulsing 3-dot typing indicator bubble, floating scroll-to-bottom chevron button, and cleaner borderless composer.

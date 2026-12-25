@@ -260,13 +260,32 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val mediaSourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory)
+
         val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        fun trackBaseVolume(videoId: String?): Float {
+            val id = videoId?.takeIf { it.isNotBlank() }
+            val loudnessDb = id?.let {
+                StreamFileCache.loudnessDb(it) ?: ResolvedStreamCache.getValid(it)?.loudnessDb
+            }
+            return PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
+        }
+
+        fun currentSleepFade(): Float {
+            val endAt = PlaybackSleepTimer.endAtEpochMs ?: return 1.0f
+            val remaining = endAt - System.currentTimeMillis()
+            return if (remaining in 1L..10_000L && exoPlayer.isPlaying) {
+                (remaining.toFloat() / 10_000f).coerceIn(0.05f, 1.0f)
+            } else 1.0f
+        }
 
         fun scheduleNextTrackPrefetch(player: ExoPlayer) {
             val nextIdx = player.nextMediaItemIndex
@@ -282,15 +301,22 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun pushWidgetUpdate() {
+            val item = exoPlayer.currentMediaItem
+            val meta = item?.mediaMetadata
+            NowPlayingWidgetProvider.updateState(
+                context = appContext,
+                title = meta?.title?.toString().orEmpty(),
+                artist = meta?.artist?.toString().orEmpty(),
+                artworkUrl = meta?.artworkUri?.toString(),
+                isPlaying = exoPlayer.isPlaying,
+            )
+        }
+
         fun applyAudioSettings(player: ExoPlayer) {
             player.skipSilenceEnabled = PlaybackSettingsBus.skipSilenceEnabled
             player.setPlaybackSpeed(PlaybackSettingsBus.playbackSpeed)
-            val id = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
-            val loudnessDb = id?.let {
-                StreamFileCache.loudnessDb(it) ?: ResolvedStreamCache.getValid(it)?.loudnessDb
-            }
-            player.volume = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
+            player.volume = trackBaseVolume(player.currentMediaItem?.mediaId) * currentSleepFade()
         }
 
         val sleepTicker = object : Runnable {
@@ -303,12 +329,7 @@ class PlaybackService : MediaSessionService() {
                         exoPlayer.pause()
                         applyAudioSettings(exoPlayer)
                     } else if (remaining in 1L..10_000L && exoPlayer.isPlaying) {
-                        val loudnessDb = exoPlayer.currentMediaItem?.mediaId
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { ResolvedStreamCache.getValid(it)?.loudnessDb }
-                        val baseVol = PlaybackSettingsBus.computeSoundCheckVolume(loudnessDb)
-                        val fade = (remaining.toFloat() / 10_000f).coerceIn(0.05f, 1.0f)
-                        exoPlayer.volume = baseVol * fade
+                        applyAudioSettings(exoPlayer)
                     }
                 }
                 mainHandler.postDelayed(this, 1_000L)
@@ -328,6 +349,10 @@ class PlaybackService : MediaSessionService() {
                 PlaybackAudioFx.attach(appContext, audioSessionId)
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                pushWidgetUpdate()
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (PlaybackSleepTimer.endOfTrackActive &&
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
@@ -344,6 +369,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 applyAudioSettings(exoPlayer)
                 scheduleNextTrackPrefetch(exoPlayer)
+                pushWidgetUpdate()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -352,6 +378,7 @@ class PlaybackService : MediaSessionService() {
                     applyAudioSettings(exoPlayer)
                     scheduleNextTrackPrefetch(exoPlayer)
                 }
+                pushWidgetUpdate()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -368,7 +395,6 @@ class PlaybackService : MediaSessionService() {
                     error,
                 )
 
-                // Purge cached progressive URL & chunks so a retry never replays corrupt/refused bytes.
                 ResolvedStreamCache.getValid(videoId)?.let { cached ->
                     GooglevideoRangedDataSource.evictTrack(cached.url)
                 }
@@ -383,10 +409,6 @@ class PlaybackService : MediaSessionService() {
                 if (!recoverable || wasHls || lastHlsRecoveredId == videoId || curTrack == null) {
                     if (exoPlayer.hasNextMediaItem() && consecutiveUnplayableSkips < 3) {
                         consecutiveUnplayableSkips += 1
-                        android.util.Log.w(
-                            "ytm-rs",
-                            "Skipping unplayable track $videoId (skip #$consecutiveUnplayableSkips)",
-                        )
                         mainHandler.post {
                             exoPlayer.seekToNextMediaItem()
                             exoPlayer.prepare()
@@ -403,8 +425,6 @@ class PlaybackService : MediaSessionService() {
                 prefetchExecutor.execute {
                     val hlsInfo = runCatching {
                         AppBridge.get(appContext).resolveHlsStream(videoId)
-                    }.onFailure { e ->
-                        android.util.Log.w("ytm-rs", "HLS fallback resolve failed for $videoId: ${e.message}")
                     }.getOrNull()
 
                     if (hlsInfo == null) {
@@ -431,7 +451,6 @@ class PlaybackService : MediaSessionService() {
                     mainHandler.post {
                         val activeId = exoPlayer.currentMediaItem?.mediaId
                         if (activeId == videoId && curIdx in 0 until exoPlayer.mediaItemCount) {
-                            android.util.Log.i("ytm-rs", "Switching $videoId to HLS fallback at ${resumePosMs}ms")
                             exoPlayer.replaceMediaItem(curIdx, hlsItem)
                             exoPlayer.seekTo(curIdx, resumePosMs)
                             exoPlayer.prepare()
@@ -523,6 +542,20 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .setCallback(callback)
             .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val player = mediaSession?.player
+        when (intent?.action) {
+            NowPlayingWidgetProvider.ACTION_WIDGET_PREV -> player?.seekToPrevious()
+            NowPlayingWidgetProvider.ACTION_WIDGET_TOGGLE -> {
+                if (player != null) {
+                    if (player.isPlaying) player.pause() else player.play()
+                }
+            }
+            NowPlayingWidgetProvider.ACTION_WIDGET_NEXT -> player?.seekToNext()
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
