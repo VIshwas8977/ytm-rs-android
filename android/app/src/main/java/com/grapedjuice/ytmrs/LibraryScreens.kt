@@ -1022,6 +1022,12 @@ fun CollectionDetailScreen(
                 }
             }
 
+            if (isLoading && detail.tracks.isEmpty()) {
+                item(key = "collection_skeleton") {
+                    TrackListSkeleton(count = 8)
+                }
+            }
+
             itemsIndexed(
                 visibleEntries,
                 key = { idx, item -> "${item.track.id}_${item.setId ?: idx}" }

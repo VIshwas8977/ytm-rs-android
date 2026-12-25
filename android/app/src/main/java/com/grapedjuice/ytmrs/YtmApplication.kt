@@ -46,6 +46,12 @@ class YtmApplication : Application(), ImageLoaderFactory {
         val okHttp = sharedHttpClient.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("Accept", "image/webp,image/*;q=0.8")
+                    .build()
+                chain.proceed(req)
+            }
             .build()
         return ImageLoader.Builder(this)
             .okHttpClient(okHttp)

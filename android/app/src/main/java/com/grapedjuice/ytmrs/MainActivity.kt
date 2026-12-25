@@ -19,10 +19,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -248,6 +253,10 @@ class MainViewModel(
     private val suggestionCache = object : LinkedHashMap<String, Pair<Long, SearchSuggestionsInfo>>(40, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, SearchSuggestionsInfo>>?): Boolean =
             size > 40
+    }
+    private val searchCache = object : LinkedHashMap<String, Pair<Long, SearchResponseInfo>>(20, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, SearchResponseInfo>>?): Boolean =
+            size > 20
     }
     private var autoRadioJob: kotlinx.coroutines.Job? = null
     private var jamClient: JamClient? = null
@@ -2477,10 +2486,32 @@ class MainViewModel(
         if (q.isEmpty()) return
         suggestJob?.cancel()
         val filter = if (autoplayFirst) SearchFilterValue.SONGS else _state.value.searchFilter
+        val cacheKey = "${filter.name}:${q.lowercase()}"
+        val cached = synchronized(searchCache) { searchCache[cacheKey] }
+        if (cached != null && System.currentTimeMillis() - cached.first < 120_000L) {
+            val res = cached.second
+            _state.update {
+                it.copy(
+                    isSearching = false,
+                    showSuggestions = false,
+                    error = null,
+                    results = res.tracks,
+                    searchResponse = res,
+                    statusNote = if (res.isEmptyFor(filter)) "No results found for \"$q\"" else null,
+                )
+            }
+            if (autoplayFirst && res.tracks.isNotEmpty()) {
+                playTrack(res.tracks.first())
+            }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(isSearching = true, showSuggestions = false, error = null) }
             try {
                 val res = withContext(Dispatchers.IO) { bridge.searchFiltered(q, filter) }
+                synchronized(searchCache) {
+                    searchCache[cacheKey] = System.currentTimeMillis() to res
+                }
                 val empty = res.isEmptyFor(filter)
                 android.util.Log.i(
                     "ytm-rs",
@@ -3967,6 +3998,25 @@ fun YtmScreen(
                     }
                 }
 
+                val routeKey: String = when {
+                    state.showSettings -> "settings"
+                    state.detailStack.isNotEmpty() -> {
+                        val top = state.detailStack.last()
+                        when (top) {
+                            is DetailPage.Collection -> "col:${top.detail.id}"
+                            is DetailPage.Artist -> "art:${top.detail.channelId ?: top.detail.name}"
+                        }
+                    }
+                    else -> "tab:${state.currentTab.name}"
+                }
+                AnimatedContent(
+                    targetState = routeKey,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "main_route_transition",
+                ) { _ ->
                 if (state.showSettings) {
                     SettingsScreen(
                         settings = state.settings,
@@ -4189,17 +4239,18 @@ fun YtmScreen(
                                     },
                                     onOpenSongMenu = { track -> viewModel.openSongMenu(track) },
                                 )
-                            } else if (!hasContent && !state.isSearching) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = state.statusNote ?: "Search songs, albums, artists, or playlists",
-                                        color = YtmPalette.TextSecondary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
+                            } else if (state.isSearching) {
+                                TrackListSkeleton(count = 8)
+                            } else if (!hasContent) {
+                                EmptyStateView(
+                                    icon = Icons.Default.Search,
+                                    title = state.statusNote ?: "Search YouTube Music",
+                                    subtitle = if (state.statusNote != null) {
+                                        "Try another keyword or switch filters above"
+                                    } else {
+                                        "Find songs, albums, artists, and playlists"
+                                    },
+                                )
                             } else if (res != null) {
                                 SearchResultsContent(
                                     filter = state.searchFilter,
@@ -4249,6 +4300,7 @@ fun YtmScreen(
                             onDismissPendingDownload = viewModel::dismissPendingDownload,
                         )
                     }
+                }
                 }
             }
         }
