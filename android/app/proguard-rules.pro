@@ -26,3 +26,4 @@
 -keep class com.grapedjuice.ytmrs.YtmApplication { *; }
 -keep class com.grapedjuice.ytmrs.MainActivity { *; }
 -keep class com.grapedjuice.ytmrs.PlaybackService { *; }
+-keep class com.grapedjuice.ytmrs.cast.** { *; }

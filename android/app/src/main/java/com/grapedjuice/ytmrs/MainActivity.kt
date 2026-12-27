@@ -106,6 +106,10 @@ import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import coil.imageLoader
 import com.google.common.util.concurrent.ListenableFuture
+import com.grapedjuice.ytmrs.cast.CastBottomSheet
+import com.grapedjuice.ytmrs.cast.CastDevice
+import com.grapedjuice.ytmrs.cast.CastManager
+import com.grapedjuice.ytmrs.cast.CastState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -242,6 +246,19 @@ class MainViewModel(
 
     val downloadsSnapshot: StateFlow<DownloadsSnapshot> = DownloadsStore.snapshot
 
+    val castManager: CastManager = CastManager(
+        context = application,
+        onRemoteTrackFinished = { skipNext() },
+        onDisconnected = { lastPosMs ->
+            val mc = controller
+            if (mc != null && _state.value.currentTrack != null) {
+                mc.seekTo(lastPosMs.coerceAtLeast(0L))
+                mc.play()
+            }
+        },
+    )
+    val castState: StateFlow<CastState> = castManager.state
+
     private val bridge: YtmBridge by lazy {
         AppBridge.get(application).also {
             it.applySettings(initialSettings.toClientSettingsInput())
@@ -308,11 +325,18 @@ class MainViewModel(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             controller?.let { syncQueueFromController(it) }
             val currentSettings = _state.value.settings
+            val transitionedTrack = TrackMediaMapper.toTrackItem(mediaItem)
             if (!currentSettings.privateMode) {
-                TrackMediaMapper.toTrackItem(mediaItem)?.let { track ->
+                transitionedTrack?.let { track ->
                     ListeningHistoryStore.recordPlay(application, track)
                     scheduleListenBrainzScrobble(track, currentSettings)
                 }
+            }
+            if (castManager.state.value.isCasting && transitionedTrack != null &&
+                castManager.state.value.activeTrackId != transitionedTrack.id
+            ) {
+                controller?.pause()
+                castManager.loadTrack(transitionedTrack, 0L, autoPlay = true)
             }
             if (!isApplyingJamState) {
                 broadcastJamStateIfHost()
@@ -361,6 +385,21 @@ class MainViewModel(
         DownloadsStore.ensureLoaded(application)
         PlaybackSettingsBus.publish(initialSettings)
         PlaybackSkipBridge.onSkipRequested = skipCallback
+
+        viewModelScope.launch {
+            castManager.state.collect { cs ->
+                if (cs.isCasting) {
+                    _positionMs.value = cs.remotePositionMs
+                    _state.update {
+                        it.copy(
+                            isPlaying = cs.isRemotePlaying,
+                            isBuffering = cs.isRemoteBuffering,
+                            durationMs = if (cs.remoteDurationMs > 0L) cs.remoteDurationMs else it.durationMs,
+                        )
+                    }
+                }
+            }
+        }
 
         val bannerDismissed = application
             .getSharedPreferences("ytm_rs_prefs", Context.MODE_PRIVATE)
@@ -2274,6 +2313,9 @@ class MainViewModel(
     }
 
     fun currentPlaybackPositionMs(): Long {
+        if (castManager.state.value.isCasting) {
+            return castManager.state.value.remotePositionMs
+        }
         return controller?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
     }
 
@@ -2654,7 +2696,12 @@ class MainViewModel(
                     val mc = awaitController()
                     mc.setMediaItems(listOf(mediaItem), 0, 0L)
                     mc.prepare()
-                    mc.play()
+                    if (castManager.state.value.isCasting) {
+                        mc.pause()
+                        castManager.loadTrack(track, 0L, autoPlay = true)
+                    } else {
+                        mc.play()
+                    }
                 }
             }.onFailure { e ->
                 _state.update {
@@ -2710,7 +2757,44 @@ class MainViewModel(
         }
     }
 
+    fun openCastSheet() {
+        castManager.openSheet()
+    }
+
+    fun dismissCastSheet() {
+        castManager.dismissSheet()
+    }
+
+    fun refreshCastDevices() {
+        castManager.startDiscovery()
+    }
+
+    fun selectCastDevice(device: CastDevice) {
+        val currentTrack = _state.value.currentTrack
+        val posMs = controller?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+        val wasPlaying = _state.value.isPlaying
+        controller?.pause()
+        castManager.connectAndCast(
+            device = device,
+            track = currentTrack,
+            positionMs = posMs,
+            autoPlay = wasPlaying || currentTrack != null,
+        )
+    }
+
+    fun disconnectCast() {
+        castManager.disconnect(notifyResume = true)
+    }
+
+    fun setCastVolume(level: Float) {
+        castManager.setVolume(level)
+    }
+
     fun togglePlayPause() {
+        if (castManager.state.value.isCasting) {
+            castManager.togglePlayPause()
+            return
+        }
         val jam = _state.value.jamState
         if (jam.isActive && !jam.isHost) {
             if (jam.guestControl) {
@@ -2756,6 +2840,11 @@ class MainViewModel(
 
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
+        if (castManager.state.value.isCasting) {
+            castManager.seekTo(clamped)
+            _positionMs.value = clamped
+            return
+        }
         val jam = _state.value.jamState
         if (jam.isActive && !jam.isHost) {
             if (jam.guestControl) {
@@ -3359,6 +3448,7 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        castManager.release()
         jamTickJob?.cancel()
         stopJamChatAndWipe()
         jamClient?.leaveRoom()
@@ -3506,6 +3596,7 @@ fun YtmScreen(
     onRequestNotifications: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
+    val castState by viewModel.castState.collectAsState()
     val downloadsSnapshot by viewModel.downloadsSnapshot.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
     val appContext = androidx.compose.ui.platform.LocalContext.current
@@ -4423,6 +4514,10 @@ fun YtmScreen(
                     onOpenQueue = viewModel::openQueueSheet,
                     onOpenLyrics = viewModel::openLyricsSheet,
                     onArtistClick = { viewModel.openTrackArtist(track) },
+                    isCasting = castState.isCasting,
+                    isCastConnecting = castState.isConnecting,
+                    castDeviceName = castState.connectedDevice?.name,
+                    onOpenCast = viewModel::openCastSheet,
                 )
             }
         }
@@ -4469,6 +4564,17 @@ fun YtmScreen(
                 onSendChatMessage = viewModel::sendJamChatMessage,
                 onReactChatMessage = viewModel::reactJamChatMessage,
                 onTypingChanged = viewModel::notifyJamTyping,
+            )
+        }
+
+        if (castState.showSheet) {
+            CastBottomSheet(
+                state = castState,
+                onDismiss = viewModel::dismissCastSheet,
+                onRefresh = viewModel::refreshCastDevices,
+                onSelectDevice = viewModel::selectCastDevice,
+                onDisconnect = viewModel::disconnectCast,
+                onVolumeChange = viewModel::setCastVolume,
             )
         }
     }

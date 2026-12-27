@@ -86,6 +86,10 @@ fun NowPlayingOverlay(
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
     onArtistClick: () -> Unit = {},
+    isCasting: Boolean = false,
+    isCastConnecting: Boolean = false,
+    castDeviceName: String? = null,
+    onOpenCast: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val coverCandidates = remember(track.thumbnailUrl) {
@@ -187,12 +191,21 @@ fun NowPlayingOverlay(
                         modifier = Modifier.size(30.dp),
                     )
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
-                        text = "NOW PLAYING",
+                        text = if (isCasting && !castDeviceName.isNullOrBlank()) {
+                            "CASTING TO ${castDeviceName.uppercase()}"
+                        } else {
+                            "NOW PLAYING"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         letterSpacing = 1.2.sp,
-                        color = YtmPalette.TextSecondary,
+                        color = if (isCasting) YtmPalette.RedAccent else YtmPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     statusNote?.takeIf { it.isNotBlank() }?.let { note ->
                         Text(
@@ -204,12 +217,19 @@ fun NowPlayingOverlay(
                         )
                     }
                 }
-                IconButton(onClick = onOpenSongMenu) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Song options",
-                        tint = YtmPalette.TextPrimary,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    com.grapedjuice.ytmrs.cast.CastIconButton(
+                        isCasting = isCasting,
+                        isConnecting = isCastConnecting,
+                        onClick = onOpenCast,
                     )
+                    IconButton(onClick = onOpenSongMenu) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Song options",
+                            tint = YtmPalette.TextPrimary,
+                        )
+                    }
                 }
             }
 
