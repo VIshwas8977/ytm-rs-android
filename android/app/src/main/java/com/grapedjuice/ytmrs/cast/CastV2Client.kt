@@ -573,12 +573,13 @@ internal class CastV2Client {
         /**
          * Discovers Chromecast / Google TV / Android TV Cast receivers on the local LAN via mDNS.
          */
-        fun discover(timeoutMs: Long = 3_500L, onFound: (CastDevice) -> Unit): List<CastDevice> {
+        fun discover(timeoutMs: Long = 4_000L, onFound: (CastDevice) -> Unit): List<CastDevice> {
             val devicesById = LinkedHashMap<String, CastDevice>()
             val hostByName = HashMap<String, String>()
             val portByInstance = HashMap<String, Int>()
             val targetByInstance = HashMap<String, String>()
             val txtByInstance = HashMap<String, Map<String, String>>()
+            val senderIpByInstance = HashMap<String, String>()
 
             val group = InetAddress.getByName(MDNS_GROUP)
             val query = buildMdnsPtrQuery(CAST_SERVICE)
@@ -588,35 +589,58 @@ internal class CastV2Client {
                     reuseAddress = true
                     bind(InetSocketAddress(0))
                     soTimeout = 400
+                    timeToLive = 255
+                }
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    socket.joinGroup(group)
                 }
                 val packet = DatagramPacket(query, query.size, group, MDNS_PORT)
                 socket.send(packet)
-                val secondSendAt = System.currentTimeMillis() + 1_100L
+                val secondSendAt = System.currentTimeMillis() + 900L
+                val thirdSendAt = System.currentTimeMillis() + 2_000L
                 var sentSecond = false
+                var sentThird = false
                 val deadline = System.currentTimeMillis() + timeoutMs
-                val buf = ByteArray(4096)
+                val buf = ByteArray(8192)
 
                 while (System.currentTimeMillis() < deadline) {
-                    if (!sentSecond && System.currentTimeMillis() >= secondSendAt) {
+                    val now = System.currentTimeMillis()
+                    if (!sentSecond && now >= secondSendAt) {
                         runCatching { socket.send(packet) }
                         sentSecond = true
+                    } else if (!sentThird && now >= thirdSendAt) {
+                        runCatching { socket.send(packet) }
+                        sentThird = true
                     }
                     try {
                         val resp = DatagramPacket(buf, buf.size)
                         socket.receive(resp)
+                        val pktSender = resp.address.hostAddress
+                        val prevCount = txtByInstance.size + portByInstance.size
                         parseMdnsPacket(
                             data = resp.data,
                             length = resp.length,
-                            senderIp = resp.address.hostAddress,
+                            senderIp = pktSender,
                             hostByName = hostByName,
                             portByInstance = portByInstance,
                             targetByInstance = targetByInstance,
                             txtByInstance = txtByInstance,
                         )
-                        // Emit any newly complete devices immediately.
-                        for ((instance, txt) in txtByInstance) {
+                        if (!pktSender.isNullOrBlank() && (txtByInstance.size + portByInstance.size) > prevCount) {
+                            for (inst in txtByInstance.keys) {
+                                senderIpByInstance.putIfAbsent(inst, pktSender)
+                            }
+                            for (inst in portByInstance.keys) {
+                                senderIpByInstance.putIfAbsent(inst, pktSender)
+                            }
+                        }
+                        // Emit any newly complete devices (fall back to sender IP when A record arrives late).
+                        val allInstances = (txtByInstance.keys + portByInstance.keys).distinct()
+                        for (instance in allInstances) {
+                            val txt = txtByInstance[instance].orEmpty()
                             val target = targetByInstance[instance]?.lowercase()
-                            val ip = target?.let { hostByName[it] } ?: continue
+                            val ip = target?.let { hostByName[it] } ?: senderIpByInstance[instance] ?: continue
                             val port = portByInstance[instance] ?: 8009
                             val id = txt["id"]?.takeIf { it.isNotBlank() } ?: "$ip:$port"
                             val friendly = txt["fn"]?.takeIf { it.isNotBlank() }
@@ -642,6 +666,10 @@ internal class CastV2Client {
             } catch (t: Throwable) {
                 Log.w(TAG, "mDNS discovery error: ${t.message}")
             } finally {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    socket?.leaveGroup(group)
+                }
                 runCatching { socket?.close() }
             }
             return devicesById.values.toList()

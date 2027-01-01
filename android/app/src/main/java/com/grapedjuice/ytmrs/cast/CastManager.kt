@@ -1,8 +1,11 @@
 package com.grapedjuice.ytmrs.cast
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.util.Log
+import java.nio.charset.StandardCharsets
 import com.grapedjuice.ytmrs.highResArtworkUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,10 +140,13 @@ class CastManager(
 
                 coroutineScope {
                     launch {
-                        CastV2Client.discover(timeoutMs = 3_800L, onFound = addDevice)
+                        discoverViaNsd(timeoutMs = 4_200L, onFound = addDevice)
                     }
                     launch {
-                        DlnaClient.discover(timeoutMs = 3_800L, onFound = addDevice)
+                        CastV2Client.discover(timeoutMs = 4_200L, onFound = addDevice)
+                    }
+                    launch {
+                        DlnaClient.discover(timeoutMs = 4_200L, onFound = addDevice)
                     }
                 }
             } finally {
@@ -232,7 +238,7 @@ class CastManager(
                 val url = mediaServer.buildTrackUrl(track.id)
                     ?: throw IllegalStateException("Phone is not connected to a local Wi-Fi network")
                 val mime = mediaServer.resolveMimeType(track.id)
-                val artwork = highResArtworkUrl(track.thumbnailUrl, 544) ?: track.thumbnailUrl
+                val artwork = highResArtworkUrl(track.thumbnailUrl, 1200) ?: track.thumbnailUrl
                 val durSecs = track.durationSecs?.toLong()?.takeIf { it > 0L }
 
                 when (device.protocol) {
@@ -406,6 +412,87 @@ class CastManager(
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun discoverViaNsd(timeoutMs: Long, onFound: (CastDevice) -> Unit) {
+        val nsd = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+        val resolveQueue = java.util.concurrent.ConcurrentLinkedQueue<NsdServiceInfo>()
+        val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun drainNext() {
+            if (!resolving.compareAndSet(false, true)) return
+            val info = resolveQueue.poll()
+            if (info == null) {
+                resolving.set(false)
+                return
+            }
+            @Suppress("DEPRECATION")
+            runCatching {
+                nsd.resolveService(
+                    info,
+                    object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                            resolving.set(false)
+                            drainNext()
+                        }
+
+                        override fun onServiceResolved(resolved: NsdServiceInfo) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                val host = resolved.host?.hostAddress ?: return@runCatching
+                                val port = if (resolved.port > 0) resolved.port else 8009
+                                val attrs = resolved.attributes
+                                fun attr(key: String): String? =
+                                    attrs[key]?.let { String(it, StandardCharsets.UTF_8) }?.takeIf { it.isNotBlank() }
+                                val id = attr("id") ?: "$host:$port"
+                                val name = attr("fn") ?: resolved.serviceName
+                                val model = attr("md")
+                                onFound(
+                                    CastDevice(
+                                        id = "cast:$id",
+                                        name = name,
+                                        model = model,
+                                        host = host,
+                                        port = port,
+                                        protocol = CastProtocol.CHROMECAST,
+                                    )
+                                )
+                            }
+                            resolving.set(false)
+                            drainNext()
+                        }
+                    },
+                )
+            }.onFailure {
+                resolving.set(false)
+                drainNext()
+            }
+        }
+
+        val discoveryListener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (serviceInfo.serviceType.contains("_googlecast._tcp", ignoreCase = true)) {
+                    resolveQueue.offer(serviceInfo)
+                    drainNext()
+                }
+            }
+        }
+
+        runCatching {
+            nsd.discoverServices("_googlecast._tcp.", NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+            try {
+                delay(timeoutMs)
+            } finally {
+                runCatching { nsd.stopServiceDiscovery(discoveryListener) }
+            }
+        }.onFailure {
+            Log.w(TAG, "NsdManager discovery error: ${it.message}")
         }
     }
 

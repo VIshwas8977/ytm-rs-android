@@ -248,7 +248,22 @@ class MainViewModel(
 
     val castManager: CastManager = CastManager(
         context = application,
-        onRemoteTrackFinished = { skipNext() },
+        onRemoteTrackFinished = {
+            when (_state.value.repeatMode) {
+                Player.REPEAT_MODE_ONE -> {
+                    _state.value.currentTrack?.let { cur ->
+                        castManager.loadTrack(cur, 0L, autoPlay = true)
+                    }
+                }
+                Player.REPEAT_MODE_ALL -> skipNext()
+                else -> {
+                    val mc = controller
+                    if (mc != null && mc.hasNextMediaItem()) {
+                        skipNext()
+                    }
+                }
+            }
+        },
         onDisconnected = { lastPosMs ->
             val mc = controller
             if (mc != null && _state.value.currentTrack != null) {
@@ -2577,13 +2592,21 @@ class MainViewModel(
     }
 
     fun toggleRepeatMode() {
-        val mc = controller ?: return
-        val nextMode = when (mc.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+        val currentMode = controller?.repeatMode ?: _state.value.repeatMode
+        // Cycle OFF -> ONE (loop current song immediately!) -> ALL (loop queue) -> OFF.
+        val nextMode = when (currentMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL
             else -> Player.REPEAT_MODE_OFF
         }
-        mc.repeatMode = nextMode
+        controller?.repeatMode = nextMode
+        _state.update { it.copy(repeatMode = nextMode) }
+        val toastMsg = when (nextMode) {
+            Player.REPEAT_MODE_ONE -> "Looping this song"
+            Player.REPEAT_MODE_ALL -> "Looping queue"
+            else -> "Loop off"
+        }
+        android.widget.Toast.makeText(application, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     fun toggleShuffleMode() {
@@ -4511,6 +4534,7 @@ fun YtmScreen(
                     onToggleShuffle = viewModel::toggleShuffleMode,
                     onToggleRepeat = viewModel::toggleRepeatMode,
                     onOpenSongMenu = { viewModel.openSongMenu(track) },
+                    onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
                     onOpenQueue = viewModel::openQueueSheet,
                     onOpenLyrics = viewModel::openLyricsSheet,
                     onArtistClick = { viewModel.openTrackArtist(track) },

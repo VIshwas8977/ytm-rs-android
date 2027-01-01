@@ -43,6 +43,7 @@ internal object DlnaClient {
             val targets = listOf(
                 "urn:schemas-upnp-org:service:AVTransport:1",
                 "urn:schemas-upnp-org:device:MediaRenderer:1",
+                "ssdp:all",
             )
             val group = InetAddress.getByName(SSDP_ADDR)
             for (st in targets) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -83,6 +84,7 @@ fun NowPlayingOverlay(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onOpenSongMenu: () -> Unit,
+    onAddToPlaylist: () -> Unit = {},
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
     onArtistClick: () -> Unit = {},
@@ -117,7 +119,7 @@ fun NowPlayingOverlay(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(backdropBrush)
@@ -127,6 +129,7 @@ fun NowPlayingOverlay(
                 onClick = {},
             ),
     ) {
+        val isLandscape = maxWidth > maxHeight
         // Full-bleed edge-to-edge Ambilight backdrop across the entire Now Playing page.
         if (ambilightEnabled) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ambilightUrl.isNullOrBlank()) {
@@ -168,6 +171,235 @@ fun NowPlayingOverlay(
                     .fillMaxSize()
                     .background(scrimBrush)
             )
+        }
+
+        if (isLandscape) {
+            // Side-by-side landscape layout: cover on the left, all controls on the right.
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.44f)
+                        .fillMaxHeight()
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(YtmPalette.SurfaceElevated)
+                            .border(1.dp, YtmPalette.Hairline, RoundedCornerShape(18.dp)),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(activeCoverUrl)
+                                .size(Size.ORIGINAL)
+                                .crossfade(true)
+                                .build(),
+                            onError = {
+                                if (candidateIdx + 1 < coverCandidates.size) candidateIdx += 1
+                            },
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Minimize player",
+                            tint = Color.White,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(0.56f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = YtmPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = track.artists,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = YtmPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = onAddToPlaylist) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = "Add to playlist",
+                                tint = YtmPalette.TextPrimary,
+                            )
+                        }
+                        if (canRate) {
+                            IconButton(onClick = onToggleLike) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = if (isLiked) "Unlike" else "Like",
+                                    tint = if (isLiked) YtmPalette.RedAccent else YtmPalette.TextPrimary,
+                                )
+                            }
+                        }
+                        com.grapedjuice.ytmrs.cast.CastIconButton(
+                            isCasting = isCasting,
+                            isConnecting = isCastConnecting,
+                            onClick = onOpenCast,
+                        )
+                        IconButton(onClick = onOpenSongMenu) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Song options",
+                                tint = YtmPalette.TextPrimary,
+                            )
+                        }
+                    }
+
+                    val positionMs by positionMsFlow.collectAsState()
+                    SwipeSeekTimeline(
+                        trackKey = track.id,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeekTo = onSeek,
+                        secondaryLabelColor = YtmPalette.TextSecondary,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onToggleShuffle) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (shuffleEnabled) Color.White else YtmPalette.TextSecondary,
+                            )
+                        }
+                        IconButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.SkipPrevious,
+                                contentDescription = "Previous",
+                                tint = YtmPalette.TextPrimary,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = { if (!isLoading) onTogglePlayPause() },
+                            shape = CircleShape,
+                            color = Color.White,
+                            modifier = Modifier.size(58.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        color = YtmPalette.CanvasBase,
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 3.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        tint = YtmPalette.CanvasBase,
+                                        modifier = Modifier.size(32.dp),
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.SkipNext,
+                                contentDescription = "Next",
+                                tint = YtmPalette.TextPrimary,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                        IconButton(onClick = onToggleRepeat) {
+                            val icon = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                                Icons.Default.RepeatOne
+                            } else {
+                                Icons.Default.Repeat
+                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = "Repeat",
+                                tint = if (repeatMode == Player.REPEAT_MODE_OFF) YtmPalette.TextSecondary else Color.White,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val pillShape = RoundedCornerShape(16.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(pillShape)
+                                .background(YtmPalette.GlassChip)
+                                .border(1.dp, YtmPalette.GlassChipBorder, pillShape)
+                                .clickable(onClick = onOpenQueue)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (queueCount > 0) "Up next ($queueCount)" else "Up next",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(pillShape)
+                                .background(YtmPalette.GlassChip)
+                                .border(1.dp, YtmPalette.GlassChipBorder, pillShape)
+                                .clickable(onClick = onOpenLyrics)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Lyrics",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = YtmPalette.TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+            return@BoxWithConstraints
         }
 
         Column(
@@ -341,6 +573,13 @@ fun NowPlayingOverlay(
                                 onClick = onArtistClick,
                             )
                             .padding(vertical = 2.dp),
+                    )
+                }
+                IconButton(onClick = onAddToPlaylist) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = "Add to playlist",
+                        tint = YtmPalette.TextPrimary,
                     )
                 }
                 if (canRate) {

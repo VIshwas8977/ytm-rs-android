@@ -407,7 +407,13 @@ class PlaybackService : MediaSessionService() {
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
 
                 if (!recoverable || wasHls || lastHlsRecoveredId == videoId || curTrack == null) {
-                    if (exoPlayer.hasNextMediaItem() && consecutiveUnplayableSkips < 3) {
+                    if (exoPlayer.repeatMode == Player.REPEAT_MODE_ONE) {
+                        mainHandler.post {
+                            exoPlayer.seekTo(curIdx, 0L)
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
+                    } else if (exoPlayer.hasNextMediaItem() && consecutiveUnplayableSkips < 3) {
                         consecutiveUnplayableSkips += 1
                         mainHandler.post {
                             exoPlayer.seekToNextMediaItem()
